@@ -14,6 +14,7 @@ from libvirt import VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE as vir_src_lease
 from libvirt import (VIR_DOMAIN_NOSTATE, VIR_DOMAIN_RUNNING, VIR_DOMAIN_BLOCKED, VIR_DOMAIN_PAUSED,
                      VIR_DOMAIN_SHUTDOWN, VIR_DOMAIN_SHUTOFF, VIR_DOMAIN_CRASHED)
 from libvirt import VIR_CONNECT_LIST_STORAGE_POOLS_ACTIVE
+from libvirt import VIR_DOMAIN_SNAPSHOT_CREATE_DISK_ONLY, VIR_DOMAIN_SNAPSHOT_CREATE_ATOMIC
 from libvirt import VIR_DOMAIN_BLOCK_COMMIT_ACTIVE, VIR_DOMAIN_BLOCK_JOB_ABORT_PIVOT
 from libvirt import VIR_DOMAIN_UNDEFINE_KEEP_NVRAM
 from pwd import getpwuid
@@ -74,6 +75,16 @@ states = {VIR_DOMAIN_NOSTATE: 'nostate', VIR_DOMAIN_RUNNING: 'up',
           VIR_DOMAIN_SHUTDOWN: 'shuttingdown', VIR_DOMAIN_SHUTOFF: 'down',
           VIR_DOMAIN_CRASHED: 'crashed'}
 DNSMASQ_NS = "http://libvirt.org/schemas/network/dnsmasq/1.0"
+
+
+def _get_raw_disks(root):
+    return [e.find('target').get('dev') for e in list(root.iter('disk'))
+            if e.get('device') == 'disk' and e.find('driver').get('type') == 'raw']
+
+
+def _get_qcow_disks(root):
+    return [e.find('target').get('dev') for e in list(root.iter('disk'))
+            if e.get('device') == 'disk' and e.find('driver').get('type') == 'qcow2']
 
 
 def libvirt_callback(ignore, err):
@@ -1549,18 +1560,16 @@ class Kvirt(object):
             return {'result': 'failure', 'reason': f"VM {base} not found"}
         if name in vm.snapshotListNames():
             return {'result': 'failure', 'reason': f"Snapshot {name} already exists"}
-        raw_disks = self._get_raw_disks(vm)
-        memory_snapshot = 'internal' if vm.isActive() != 0 and not raw_disks else 'no'
-        disksxml = ''
         root = ET.fromstring(vmxml)
-        for element in list(root.iter('disk')):
-            device = element.find('target').get('dev')
-            if device.startswith('hd') or device.startswith('fd'):
-                continue
-            elif device in raw_disks or device.startswith('hd') or device.startswith('fd'):
-                disksxml += f"<disk name='{device}' snapshot='no'/>"
-            elif not device.startswith('hdd'):
-                disksxml += f"<disk name='{device}' snapshot='internal'/>"
+        qcow_disks, raw_disks = _get_qcow_disks(root), _get_raw_disks(root)
+        memory_snapshot = 'internal' if vm.isActive() != 0 and not raw_disks else 'no'
+        snapshot_type = 'external' if raw_disks else 'internal'
+        disksxml = ''
+        for disk in qcow_disks + raw_disks:
+            if disk in raw_disks and qcow_disks:
+                disksxml += f"<disk name='{disk}' snapshot='no'/>"
+            else:
+                disksxml += f"<disk name='{disk}' snapshot='{snapshot_type}'/>"
         memoryxml = f"<memory snapshot='{memory_snapshot}'/>"
         snapxml = """<domainsnapshot>
           <name>%s</name>
@@ -1570,7 +1579,9 @@ class Kvirt(object):
           </disks>
           %s
           </domainsnapshot>""" % (name, memoryxml, disksxml, vmxml)
-        vm.snapshotCreateXML(snapxml, flags=0)
+        flags = VIR_DOMAIN_SNAPSHOT_CREATE_DISK_ONLY | VIR_DOMAIN_SNAPSHOT_CREATE_ATOMIC\
+            if snapshot_type == 'external' else 0
+        vm.snapshotCreateXML(snapxml, flags=flags)
         return {'result': 'success'}
 
     def delete_snapshot(self, name, base):
@@ -1583,13 +1594,13 @@ class Kvirt(object):
             return {'result': 'failure', 'reason': f"Snapshot {name} doesn't exist"}
         snap_metadata = 0
         snap = vm.snapshotLookupByName(name)
-        raw_disks = self._get_raw_disks(vm)
-        if raw_disks:
+        vmxml = vm.XMLDesc(0)
+        root = ET.fromstring(vmxml)
+        qcow_disks, raw_disks = _get_qcow_disks(root), _get_raw_disks(root)
+        if raw_disks and not qcow_disks:
             if not vm.isActive():
                 msg = f"VM {base} needs to be up for deleting an external snapshot"
                 return {'result': 'failure', 'reason': msg}
-            xml = vm.XMLDesc(0)
-            root = ET.fromstring(xml)
             disk = list(root.iter('disk'))[0]
             disk_name = disk.find('target').get('dev')
             imagefiles = [disk.find('source').get('file'), disk.find('source').get('dev'),
@@ -1628,13 +1639,13 @@ class Kvirt(object):
         if name not in vm.snapshotListNames():
             return {'result': 'failure', 'reason': f"Snapshot {name} doesn't exist"}
         snap = vm.snapshotLookupByName(name)
-        raw_disks = self._get_raw_disks(vm)
-        if raw_disks:
+        vmxml = vm.XMLDesc(0)
+        root = ET.fromstring(vmxml)
+        qcow_disks, raw_disks = _get_qcow_disks(root), _get_raw_disks(root)
+        if raw_disks and not qcow_disks:
             if vm.isActive():
                 msg = f"VM {base} needs to be down for reverting to an external snapshot"
                 return {'result': 'failure', 'reason': msg}
-            xml = vm.XMLDesc(0)
-            root = ET.fromstring(xml)
             disk = list(root.iter('disk'))[0]
             snapshot_path = disk.find('source').get('file')
             if not snapshot_path.endswith(f'.{name}'):
@@ -4403,15 +4414,3 @@ class Kvirt(object):
                     slot = current_slot
             slot += 1
         return bus, slot
-
-    def _get_raw_disks(self, vm):
-        raw_disks = []
-        xml = vm.XMLDesc(0)
-        root = ET.fromstring(xml)
-        for index, element in enumerate(list(root.iter('disk'))):
-            if element.get('device') == 'cdrom':
-                continue
-            device = element.find('target').get('dev')
-            if element.find('driver').get('type') == 'raw':
-                raw_disks.append(device)
-        return raw_disks
