@@ -1,9 +1,7 @@
 from base64 import b64encode
 from glob import glob
 from ipaddress import ip_address, ip_network
-import json
 import os
-import re
 import sys
 from urllib.request import urlopen, Request
 from time import sleep
@@ -68,24 +66,15 @@ def stable_release(release, tag_mode=False):
     return True
 
 
-def github_version(repo, version=None, tag_mode=False):
+def github_version(repo, version=None):
     if version is None or version == 'latest':
-        obj = 'tags' if tag_mode else 'releases'
-        tag_name = 'name' if tag_mode else 'tag_name'
-        request = Request(f"https://api.github.com/repos/{repo}/{obj}")
-        if 'GITHUB_TOKEN' in os.environ:
-            request.add_header('Authorization', f'Bearer: {os.environ["GITHUB_TOKEN"]}')
-        data = json.loads(urlopen(request, timeout=5).read())
-        if 'message' in data and data['message'] == 'Not Found':
-            return ''
-        tags = sorted([x[tag_name] for x in data if stable_release(x, tag_mode)],
-                      key=lambda string: list(map(int, re.findall(r'\d+', string)))[0], reverse=True)
-        if tags:
-            tag = tags[0]
-        else:
-            tag = data[0][tag_name]
+        request = Request(f'https://github.com/{repo}/releases/latest', headers={'User-Agent': 'Mozilla/5.0'})
+        with urlopen(request, timeout=5) as response:
+            tag = response.geturl().rsplit('/', 1)[-1]
         print('\033[0;36mUsing version %s %s\033[0;0m' % (os.path.basename(repo), tag))
         return tag
+    elif version is not None:
+        return version
 
 
 def defaultnodes(replicas, cluster, domain, ctlplanes, workers):
