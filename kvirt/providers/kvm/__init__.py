@@ -1581,7 +1581,10 @@ class Kvirt(object):
           </domainsnapshot>""" % (name, memoryxml, disksxml, vmxml)
         flags = VIR_DOMAIN_SNAPSHOT_CREATE_DISK_ONLY | VIR_DOMAIN_SNAPSHOT_CREATE_ATOMIC\
             if snapshot_type == 'external' else 0
-        vm.snapshotCreateXML(snapxml, flags=flags)
+        try:
+            vm.snapshotCreateXML(snapxml, flags=flags)
+        except libvirtError as e:
+            return {'result': 'failure', 'reason': str(e)}
         return {'result': 'success'}
 
     def delete_snapshot(self, name, base):
@@ -1594,32 +1597,43 @@ class Kvirt(object):
             return {'result': 'failure', 'reason': f"Snapshot {name} doesn't exist"}
         snap_metadata = 0
         snap = vm.snapshotLookupByName(name)
-        vmxml = vm.XMLDesc(0)
-        root = ET.fromstring(vmxml)
-        qcow_disks, raw_disks = _get_qcow_disks(root), _get_raw_disks(root)
-        if raw_disks and not qcow_disks:
+        if "snapshot='external'" in snap.getXMLDesc():
             if not vm.isActive():
                 msg = f"VM {base} needs to be up for deleting an external snapshot"
                 return {'result': 'failure', 'reason': msg}
-            disk = list(root.iter('disk'))[0]
-            disk_name = disk.find('target').get('dev')
-            imagefiles = [disk.find('source').get('file'), disk.find('source').get('dev'),
-                          disk.find('source').get('volume')]
-            snapshot_path = next(item for item in imagefiles if item is not None)
-            base_path = snapshot_path.replace(f'.{name}', '.img')
-            vm.blockCommit(disk_name, base_path, snapshot_path, 0, VIR_DOMAIN_BLOCK_COMMIT_ACTIVE)
-            while True:
-                info = vm.blockJobInfo(disk_name, 0)
-                if not info or info["cur"] == info["end"]:
-                    break
-                pprint(f"Progress: {info['cur']}/{info['end']} bytes committed")
-                time.sleep(1)
-            vm.blockJobAbort(disk_name, VIR_DOMAIN_BLOCK_JOB_ABORT_PIVOT)
-            pool = conn.storageVolLookupByPath(base_path).storagePoolLookupByVolume()
-            pool.refresh()
-            self.delete_disk(diskname=snapshot_path, pool=pool.name())
-            snap_metadata = 2
-        snap.delete(snap_metadata)
+            xml = vm.XMLDesc(0)
+            root = ET.fromstring(xml)
+            found = False
+            for disk in list(root.iter('disk')):
+                disk_name = disk.find('target').get('dev')
+                source = disk.find('source')
+                snapshot_path = source.get('file') if source is not None else None
+                if not snapshot_path or not snapshot_path.endswith(f'.{name}'):
+                    continue
+                backingstore = disk.find('backingStore')
+                if backingstore is None or backingstore.find('source') is None:
+                    continue
+                base_path = backingstore.find('source').get('file')
+                vm.blockCommit(disk_name, base_path, snapshot_path, 0, VIR_DOMAIN_BLOCK_COMMIT_ACTIVE)
+                while True:
+                    info = vm.blockJobInfo(disk_name, 0)
+                    if not info or info["cur"] == info["end"]:
+                        break
+                    pprint(f"Progress: {info['cur']}/{info['end']} bytes committed")
+                    time.sleep(1)
+                vm.blockJobAbort(disk_name, VIR_DOMAIN_BLOCK_JOB_ABORT_PIVOT)
+                pool = conn.storageVolLookupByPath(base_path).storagePoolLookupByVolume()
+                pool.refresh()
+                self.delete_disk(diskname=snapshot_path, pool=pool.name())
+                snap_metadata = 2
+                found = True
+            if not found:
+                msg = f"Snapshot {name} is not the current state of {base}. Delete newer snapshots first"
+                return {'result': 'failure', 'reason': msg}
+        try:
+            snap.delete(snap_metadata)
+        except libvirtError as e:
+            return {'result': 'failure', 'reason': str(e)}
         return {'result': 'success'}
 
     def list_snapshots(self, base):
@@ -1639,33 +1653,57 @@ class Kvirt(object):
         if name not in vm.snapshotListNames():
             return {'result': 'failure', 'reason': f"Snapshot {name} doesn't exist"}
         snap = vm.snapshotLookupByName(name)
-        vmxml = vm.XMLDesc(0)
-        root = ET.fromstring(vmxml)
-        qcow_disks, raw_disks = _get_qcow_disks(root), _get_raw_disks(root)
-        if raw_disks and not qcow_disks:
+        if "snapshot='external'" in snap.getXMLDesc():
             if vm.isActive():
                 msg = f"VM {base} needs to be down for reverting to an external snapshot"
                 return {'result': 'failure', 'reason': msg}
-            disk = list(root.iter('disk'))[0]
-            snapshot_path = disk.find('source').get('file')
-            if not snapshot_path.endswith(f'.{name}'):
-                return {'result': 'failure', 'reason': f"Snapshot {name} was not found in {base}"}
-            top_backingstore = disk.find('backingStore')
-            original_path = top_backingstore.find('source').get('file')
-            child_backingstore = top_backingstore.find('backingStore')
-            original_image_path = child_backingstore.find('source').get('file')
-            disk.find('source').set('file', original_path)
-            top_backingstore.find('source').set('file', original_image_path)
-            top_backingstore.remove(child_backingstore)
+            xml = vm.XMLDesc(0)
+            root = ET.fromstring(xml)
+            cleanup = []
+            for disk in list(root.iter('disk')):
+                source = disk.find('source')
+                snapshot_path = source.get('file') if source is not None else None
+                if not snapshot_path or not snapshot_path.endswith(f'.{name}'):
+                    continue
+                top_backingstore = disk.find('backingStore')
+                if top_backingstore is None or top_backingstore.find('source') is None:
+                    continue
+                original_path = top_backingstore.find('source').get('file')
+                base_format = top_backingstore.find('format')
+                source.set('file', original_path)
+                driver = disk.find('driver')
+                if driver is not None and base_format is not None:
+                    driver.set('type', base_format.get('type'))
+                child_backingstore = top_backingstore.find('backingStore')
+                if child_backingstore is not None and child_backingstore.find('source') is not None:
+                    child_source = child_backingstore.find('source')
+                    child_format = child_backingstore.find('format')
+                    top_backingstore.find('source').set('file', child_source.get('file'))
+                    if child_format is not None and top_backingstore.find('format') is not None:
+                        top_backingstore.find('format').set('type', child_format.get('type'))
+                    top_backingstore.remove(child_backingstore)
+                else:
+                    disk.remove(top_backingstore)
+                cleanup.append((original_path, snapshot_path))
+            if not cleanup:
+                msg = f"Snapshot {name} was not found in {base}"
+                return {'result': 'failure', 'reason': msg}
             new_xml = ET.tostring(root, encoding='unicode')
             conn.defineXML(new_xml)
             warning(f"Deleting external snapshot {name}")
-            pool = conn.storageVolLookupByPath(original_path).storagePoolLookupByVolume()
-            pool.refresh()
-            self.delete_disk(diskname=snapshot_path, pool=pool.name())
+            for original_path, snapshot_path in cleanup:
+                try:
+                    pool = conn.storageVolLookupByPath(original_path).storagePoolLookupByVolume()
+                    pool.refresh()
+                    self.delete_disk(diskname=snapshot_path, pool=pool.name())
+                except libvirtError:
+                    warning(f"Could not delete {snapshot_path}")
             snap.delete(2)
         else:
-            vm.revertToSnapshot(snap)
+            try:
+                vm.revertToSnapshot(snap)
+            except libvirtError as e:
+                return {'result': 'failure', 'reason': str(e)}
         return {'result': 'success'}
 
     def restart(self, name):
