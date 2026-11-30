@@ -20,8 +20,8 @@ spec:
     image: {{ disconnected_url if disconnected_url != None else 'quay.io' }}/frrouting/frr:8.5.0
     resources:
       requests:
-        cpu: 150m
-        memory: 2048Mi
+        cpu: {{ bgp_cpu }}
+        memory: {{ bgp_memory }}
     volumeMounts:
     - name: conf-dir
       mountPath: "/etc/frr"

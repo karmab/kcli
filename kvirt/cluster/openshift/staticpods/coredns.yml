@@ -54,8 +54,8 @@ spec:
     - "/etc/coredns/Corefile"
     resources:
       requests:
-        cpu: 150m
-        memory: 512Mi
+        cpu: {{ coredns_cpu }}
+        memory: {{ coredns_memory }}
     volumeMounts:
     - name: conf-dir
       mountPath: "/etc/coredns"

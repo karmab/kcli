@@ -27,8 +27,8 @@ spec:
     - "/var/run/haproxy/haproxy-master.sock,level,admin"
     resources:
       requests:
-        cpu: 150m
-        memory: 512Mi
+        cpu: {{ haproxy_cpu }}
+        memory: {{ haproxy_memory }}
     volumeMounts:
     - name: conf-dir
       mountPath: "/etc/haproxy"

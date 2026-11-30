@@ -196,3 +196,13 @@ ksushy_ip: 192.168.122.1
 ksushy_port: 9000
 rhel10: false
 machine_cidr:
+bgp_cpu: 150m
+bgp_memory: 2048Mi
+coredns_cpu: 150m
+coredns_memory: 512Mi
+haproxy_cpu: 150m
+haproxy_memory: 512Mi
+keepalived_cpu: 150m
+keepalived_memory: 2048Mi
+mdns_cpu: 150m
+mdns_memory: 1Gi

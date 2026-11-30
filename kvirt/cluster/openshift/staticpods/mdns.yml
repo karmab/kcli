@@ -46,8 +46,8 @@ spec:
     - "--debug"
     resources:
       requests:
-        cpu: 150m
-        memory: 1Gi
+        cpu: {{ mdns_cpu }}
+        memory: {{ mdns_memory }}
     volumeMounts:
     - name: conf-dir
       mountPath: "/etc/mdns"

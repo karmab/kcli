@@ -67,8 +67,8 @@ spec:
     - "--log-console"
     resources:
       requests:
-        cpu: 150m
-        memory: 2048Mi
+        cpu: {{ keepalived_cpu }}
+        memory: {{ keepalived_memory }}
     volumeMounts:
     - name: conf-dir
       mountPath: "/etc/keepalived"
