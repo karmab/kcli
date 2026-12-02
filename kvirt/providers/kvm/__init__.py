@@ -87,6 +87,22 @@ def _get_qcow_disks(root):
             if e.get('device') == 'disk' and e.find('driver').get('type') == 'qcow2']
 
 
+def _get_snapshot_disks(snap):
+    """maps target devices to the disk sources recorded in the snapshot's domain definition"""
+    disks = {}
+    snapdomain = ET.fromstring(snap.getXMLDesc()).find('domain')
+    if snapdomain is None:
+        return disks
+    for snapdisk in snapdomain.iter('disk'):
+        target = snapdisk.find('target')
+        source = snapdisk.find('source')
+        if target is None or source is None or source.get('file') is None:
+            continue
+        driver = snapdisk.find('driver')
+        disks[target.get('dev')] = (source.get('file'), driver.get('type') if driver is not None else None)
+    return disks
+
+
 def libvirt_callback(ignore, err):
     return
 
@@ -1603,6 +1619,7 @@ class Kvirt(object):
                 return {'result': 'failure', 'reason': msg}
             xml = vm.XMLDesc(0)
             root = ET.fromstring(xml)
+            snapdisks = _get_snapshot_disks(snap)
             found = False
             for disk in list(root.iter('disk')):
                 disk_name = disk.find('target').get('dev')
@@ -1611,9 +1628,14 @@ class Kvirt(object):
                 if not snapshot_path or not snapshot_path.endswith(f'.{name}'):
                     continue
                 backingstore = disk.find('backingStore')
-                if backingstore is None or backingstore.find('source') is None:
+                if backingstore is not None and backingstore.find('source') is not None:
+                    base_path = backingstore.find('source').get('file')
+                elif disk_name in snapdisks and snapdisks[disk_name][0] != snapshot_path:
+                    # snapshots of shutoff vms don't record the backing chain of plain
+                    # disks in the domain xml: use the source recorded in the snapshot
+                    base_path = snapdisks[disk_name][0]
+                else:
                     continue
-                base_path = backingstore.find('source').get('file')
                 vm.blockCommit(disk_name, base_path, snapshot_path, 0, VIR_DOMAIN_BLOCK_COMMIT_ACTIVE)
                 while True:
                     info = vm.blockJobInfo(disk_name, 0)
@@ -1659,6 +1681,7 @@ class Kvirt(object):
                 return {'result': 'failure', 'reason': msg}
             xml = vm.XMLDesc(0)
             root = ET.fromstring(xml)
+            snapdisks = _get_snapshot_disks(snap)
             cleanup = []
             for disk in list(root.iter('disk')):
                 source = disk.find('source')
@@ -1667,6 +1690,19 @@ class Kvirt(object):
                     continue
                 top_backingstore = disk.find('backingStore')
                 if top_backingstore is None or top_backingstore.find('source') is None:
+                    # snapshots of shutoff vms don't record the backing chain of plain
+                    # disks in the domain xml: use the source recorded in the snapshot
+                    disk_name = disk.find('target').get('dev')
+                    if disk_name not in snapdisks or snapdisks[disk_name][0] == snapshot_path:
+                        continue
+                    original_path, diskformat = snapdisks[disk_name]
+                    source.set('file', original_path)
+                    driver = disk.find('driver')
+                    if driver is not None and diskformat is not None:
+                        driver.set('type', diskformat)
+                    if top_backingstore is not None:
+                        disk.remove(top_backingstore)
+                    cleanup.append((original_path, snapshot_path))
                     continue
                 original_path = top_backingstore.find('source').get('file')
                 base_format = top_backingstore.find('format')
