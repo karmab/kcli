@@ -313,7 +313,7 @@ class Kgcp(object):
         body['labels'] = {}
         body['metadata'] = {'items': []}
         for entry in [field for field in metadata if field in METADATA_FIELDS]:
-            value = metadata[entry].replace('.', '-')
+            value = metadata[entry].replace('.', '-').replace('/', '-')
             body['labels'][entry] = value
         if not keys:
             publickeyfile = get_ssh_pub_key()
