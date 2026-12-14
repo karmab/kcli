@@ -10,6 +10,7 @@ from kvirt.containerconfig import Kcontainerconfig
 from kvirt.defaults import IMAGES, FAKECERT
 from kvirt import nameutils
 from kvirt.cluster import microshift
+from kvirt.cluster import k0s
 from kvirt.cluster import k3s
 from kvirt.cluster import kubeadm
 from kvirt.cluster import hypershift
@@ -809,6 +810,9 @@ class Kweb():
             if _type == 'generic':
                 plandir = os.path.dirname(kubeadm.create.__code__.co_filename)
                 inputfile = f'{plandir}/kcli_default.yml'
+            elif _type == 'k0s':
+                plandir = os.path.dirname(k0s.create.__code__.co_filename)
+                inputfile = f'{plandir}/kcli_default.yml'
             elif _type == 'k3s':
                 plandir = os.path.dirname(k3s.create.__code__.co_filename)
                 inputfile = f'{plandir}/kcli_default.yml'
@@ -884,6 +888,8 @@ class Kweb():
             elif _type == 'openshift':
                 thread = Thread(target=config.create_kube_openshift, kwargs={'cluster': cluster,
                                                                              'overrides': parameters})
+            elif _type == 'k0s':
+                thread = Thread(target=config.create_kube_k0s, kwargs={'cluster': cluster, 'overrides': parameters})
             elif _type == 'k3s':
                 thread = Thread(target=config.create_kube_k3s, kwargs={'cluster': cluster, 'overrides': parameters})
             elif _type == 'microshift':

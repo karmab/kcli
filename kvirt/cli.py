@@ -1881,6 +1881,11 @@ def create_microshift_kube(args):
     create_kube(args)
 
 
+def create_k0s_kube(args):
+    args.type = 'k0s'
+    create_kube(args)
+
+
 def create_k3s_kube(args):
     args.type = 'k3s'
     create_kube(args)
@@ -1969,6 +1974,11 @@ def scale_hypershift_kube(args):
     scale_kube(args)
 
 
+def scale_k0s_kube(args):
+    args.type = 'k0s'
+    scale_kube(args)
+
+
 def scale_k3s_kube(args):
     args.type = 'k3s'
     scale_kube(args)
@@ -2001,6 +2011,11 @@ def update_openshift_kube(args):
 
 def update_microshift_kube(args):
     args.type = 'microshift'
+    update_kube(args)
+
+
+def update_k0s_kube(args):
+    args.type = 'k0s'
     update_kube(args)
 
 
@@ -2355,6 +2370,8 @@ def info_kube(args):
             baseconfig.info_kube_hypershift(quiet=True)
         elif kubetype == 'microshift':
             baseconfig.info_kube_microshift(quiet=True)
+        elif kubetype == 'k0s':
+            baseconfig.info_kube_k0s(quiet=True)
         elif kubetype == 'k3s':
             baseconfig.info_kube_k3s(quiet=True)
         elif kubetype == 'rke2':
@@ -2410,6 +2427,11 @@ def info_gke_kube(args):
 
 def info_hypershift_kube(args):
     args.kubetype = 'hypershift'
+    info_kube(args)
+
+
+def info_k0s_kube(args):
+    args.kubetype = 'k0s'
     info_kube(args)
 
 
@@ -3800,6 +3822,20 @@ def cli():
                                      formatter_class=rawhelp,
                                      aliases=['hcp'])
 
+    kubek0screate_desc = 'Create K0s Kube'
+    kubek0screate_epilog = f"Examples:\n\n{examples.kubek0screate}"
+    kubek0screate_parser = argparse.ArgumentParser(add_help=False, parents=[parent_parser])
+    kubek0screate_parser.add_argument('-f', '--force', action='store_true', help='Delete existing cluster first')
+    kubek0screate_parser.add_argument('-t', '--threaded', help='Run threaded', action='store_true')
+    kubek0screate_parser.add_argument('cluster', metavar='CLUSTER', nargs='?', type=valid_cluster)
+    kubek0screate_parser.set_defaults(func=create_k0s_kube)
+    kubecreate_subparsers.add_parser('k0s',
+                                     parents=[kubek0screate_parser],
+                                     description=kubek0screate_desc,
+                                     help=kubek0screate_desc,
+                                     epilog=kubek0screate_epilog,
+                                     formatter_class=rawhelp)
+
     kubek3screate_desc = 'Create K3s Kube'
     kubek3screate_epilog = f"Examples:\n\n{examples.kubek3screate}"
     kubek3screate_parser = argparse.ArgumentParser(add_help=False, parents=[parent_parser])
@@ -4678,6 +4714,12 @@ def cli():
     kubehypershiftinfo_parser.add_argument('cluster', metavar='CLUSTER', nargs='?', type=valid_cluster)
     kubehypershiftinfo_parser.set_defaults(func=info_hypershift_kube)
 
+    kubek0sinfo_desc = 'Info K0s Kube'
+    kubek0sinfo_parser = kubeinfo_subparsers.add_parser('k0s', description=kubek0sinfo_desc, help=kubek0sinfo_desc,
+                                                        parents=[output_parser])
+    kubek0sinfo_parser.add_argument('cluster', metavar='CLUSTER', nargs='?', type=valid_cluster)
+    kubek0sinfo_parser.set_defaults(func=info_k0s_kube)
+
     kubek3sinfo_desc = 'Info K3s Kube'
     kubek3sinfo_parser = kubeinfo_subparsers.add_parser('k3s', description=kubek3sinfo_desc, help=kubek3sinfo_desc,
                                                         parents=[output_parser])
@@ -5098,6 +5140,16 @@ def cli():
                                     help=kubehypershiftscale_desc,
                                     aliases=['hcp'])
 
+    kubek0sscale_desc = 'Scale K0s Kube'
+    kubek0sscale_epilog = f"Examples:\n\n{examples.kubek0sscale}"
+    kubek0sscale_parser = argparse.ArgumentParser(add_help=False, parents=[parent_parser])
+    kubek0sscale_parser.add_argument('-c', '--ctlplanes', help='Total number of ctlplanes', type=int)
+    kubek0sscale_parser.add_argument('-w', '--workers', help='Total number of workers', type=int)
+    kubek0sscale_parser.add_argument('cluster', metavar='CLUSTER', type=valid_cluster, default='myk0s')
+    kubek0sscale_parser.set_defaults(func=scale_k0s_kube)
+    kubescale_subparsers.add_parser('k0s', parents=[kubek0sscale_parser], description=kubek0sscale_desc,
+                                    help=kubek0sscale_desc, epilog=kubek0sscale_epilog, formatter_class=rawhelp)
+
     kubek3sscale_desc = 'Scale K3s Kube'
     kubek3sscale_epilog = f"Examples:\n\n{examples.kubek3sscale}"
     kubek3sscale_parser = argparse.ArgumentParser(add_help=False, parents=[parent_parser])
@@ -5313,6 +5365,13 @@ def cli():
                                      description=kubehypershiftupdate_desc,
                                      help=kubehypershiftupdate_desc,
                                      aliases=['hcp'])
+
+    kubek0supdate_desc = 'Update K0s Kube'
+    kubek0supdate_parser = argparse.ArgumentParser(add_help=False, parents=[parent_parser])
+    kubek0supdate_parser.add_argument('cluster', metavar='CLUSTER', type=valid_cluster, default='myk0s')
+    kubek0supdate_parser.set_defaults(func=update_k0s_kube)
+    kubeupdate_subparsers.add_parser('k0s', parents=[kubek0supdate_parser], description=kubek0supdate_desc,
+                                     help=kubek0supdate_desc)
 
     kubek3supdate_desc = 'Update K3s Kube'
     kubek3supdate_parser = argparse.ArgumentParser(add_help=False, parents=[parent_parser])

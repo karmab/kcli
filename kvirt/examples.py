@@ -252,6 +252,19 @@ $ kcli create kube microshift -P rhnuser=xxx@good.es -P rhnpassword=supercool my
 $ kcli create kube microshift --paramfile=myparameters.yml mymicroshift
 """
 
+kubek0screate = """# Create a kube k0s instance named myk0s with default values
+$ kcli create kube k0s myk0s
+
+# Do the same with workers
+$ kcli create kube k0s -P workers=2 myk0s
+
+# Create an HA k0s cluster with 3 ctlplanes and 2 workers using calico
+$ kcli create kube k0s -P ctlplanes=3 -P workers=2 -P sdn=calico myk0s
+
+# Use a parameter file
+$ kcli create kube k0s --paramfile=myparameters.yml myk0s
+"""
+
 kubek3screate = """# Create a kube k3s instance named mykube with default values
 $ kcli create kube k3s myk3s
 
@@ -510,6 +523,22 @@ $ kcli scale cluster gke -P workers=3 mygke
 # Alternative way to indicate workers
 $ kcli scale cluster gke --workers 3 mygke
 
+"""
+
+kubek0sscale = """# Scale workers from k0s cluster myclu
+$ kcli scale cluster k0s -P workers=3 myclu
+
+# Scale ctlplanes
+$ kcli scale cluster k0s -P ctlplanes=3 myclu
+
+# Scale both ctlplanes and workers
+$ kcli scale cluster k0s -P ctlplanes=3 -P workers=2 myclu
+
+# Alternative way to indicate workers
+$ kcli scale cluster k0s --workers 3 myclu
+
+# Alternative way to indicate ctlplanes
+$ kcli scale cluster k0s --ctlplanes 3 myclu
 """
 
 kubek3sscale = """# Scale workers from k3s cluster myclu

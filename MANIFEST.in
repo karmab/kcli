@@ -10,6 +10,7 @@ recursive-include kvirt/internalplans *
 recursive-include kvirt/cluster/aks *
 recursive-include kvirt/cluster/eks *
 recursive-include kvirt/cluster/gke *
+recursive-include kvirt/cluster/k0s *
 recursive-include kvirt/cluster/k3s *
 recursive-include kvirt/cluster/kubeadm *
 recursive-include kvirt/cluster/microshift *
