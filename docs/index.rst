@@ -23,6 +23,7 @@ Beyond handling virtual machines, Kubernetes clusters can also be managed for th
 - OKD
 - Hypershift
 - Microshift
+- K0S
 - K3S
 - RKE2
 - AKS
@@ -1248,7 +1249,7 @@ cluster
      ctlplanes: 3
      workers: 3
 
-Possible ``kubetypes`` are ``openshift``, ``generic``, ``microshift``, ``aks``, ``eks``, ``gke``, ``hypershift``, ``k3s`` and ``rke2``.
+Possible ``kubetypes`` are ``openshift``, ``generic``, ``microshift``, ``aks``, ``eks``, ``gke``, ``hypershift``, ``k0s``, ``k3s`` and ``rke2``.
 
 container
 ^^^^^^^^^
@@ -1830,7 +1831,7 @@ You can refer to the sample file `all_parameters.yml <https://github.com/karmab/
 Deploying Kubernetes/OpenShift clusters
 =======================================
 
-You can deploy generic Kubernetes (based on Kubeadm), K3s, OpenShift/OKD, Hypershift, Microshift and GKE on any platform and on an arbitrary number of control plane nodes and workers.
+You can deploy generic Kubernetes (based on Kubeadm), K0s, K3s, OpenShift/OKD, Hypershift, Microshift and GKE on any platform and on an arbitrary number of control plane nodes and workers.
 
 The main benefit is to abstract deployment details to have an unified workflow
 

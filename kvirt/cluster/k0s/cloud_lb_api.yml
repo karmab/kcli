@@ -1,0 +1,22 @@
+api.{{ cluster }}:
+ type: loadbalancer
+ internal: {{ cloud_api_internal }}
+{% if api_ip != None and not api_ip.startswith('api.') %}
+ ip: {{ api_ip }}
+{% endif %}
+{% if cloud_dns %}
+ domain: {{ domain }}
+{% endif %}
+ checkport: 6443
+{% if config_type == 'aws' and network.startswith('subnet-') %}
+ subnetid: {{ network }}
+{% endif %}
+ ports:
+ - 6443
+ - 8132
+ - 8133
+ - 9443
+ vms:
+{% for num in range(0, ctlplanes|int) %}
+ - {{ cluster }}-ctlplane-{{ num }}
+{% endfor %}

@@ -525,7 +525,7 @@ paths:
                   type: string
                 type:
                   type: string
-                  enum: [generic, openshift, k3s, microshift, hypershift, kind]
+                  enum: [generic, openshift, k0s, k3s, microshift, hypershift, kind]
               example:
                 cluster: mykube
                 type: generic

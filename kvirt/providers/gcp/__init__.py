@@ -371,7 +371,7 @@ class Kgcp(object):
                 body['metadata']['items'].append(newval)
             newval = {'key': 'user-data', 'value': userdata}
             body['metadata']['items'].append(newval)
-        if kubetype is not None and kubetype in ["generic", "openshift", "k3s"] and not use_xproject:
+        if kubetype is not None and kubetype in ["generic", "openshift", "k0s", "k3s"] and not use_xproject:
             kube = metadata['kube']
             firewalls = conn.firewalls().list(project=project).execute()
             firewalls = firewalls['items'] if 'items' in firewalls else []
@@ -379,6 +379,8 @@ class Kgcp(object):
                 pprint(f"Creating firewall {kube}")
                 network = f"global/networks/{first_net if first_net in networks else subnets[first_net]['network']}"
                 tcp_ports = [22, 443, 2379, 2380]
+                if kubetype == 'k0s':
+                    tcp_ports.extend([6443, 8132, 8133, 9443])
                 firewall_body = {"name": kube, "network": network, "direction": "INGRESS", "targetTags": [kube],
                                  "allowed": [{"IPProtocol": "tcp", "ports": tcp_ports}]}
                 if kubetype == 'openshift':

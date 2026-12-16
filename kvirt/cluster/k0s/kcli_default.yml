@@ -1,0 +1,55 @@
+info: |
+    Deploys kubernetes using k0s on an arbitrary number of ctlplanes and workers.
+    When using more than one ctlplane, a VIP is configured with keepalived (or cloud_lb on cloud providers).
+    Default image is centos9stream, with support for ubuntu, debian, fedora and rhel-based images.
+    Version can be left blank to install the latest stable release, or specified as v1.xx.y+k0s.0.
+    Default sdn is kuberouter; calico, cilium, custom and none are also supported.
+    When workers == 0, controllers automatically run with --enable-worker --no-taints.
+image: centos9stream
+network: default
+api_ip:
+cloud_api_internal: false
+cloud_lb: false
+cloud_storage: true
+cloud_dns: false
+ctlplanes: 1
+workers: 0
+enable_worker: false
+no_taints: false
+version:
+pool:
+cluster: myk0s
+domain: karmalabs.corp
+numcpus: 2
+worker_numcpus:
+ctlplane_numcpus:
+memory: 2048
+ctlplane_memory:
+worker_memory:
+disk_size: 20
+sdn: kuberouter
+notifycmd: "kubectl get pod -A"
+notify: false
+kubevirt_disk_size:
+extra_disks: []
+extra_ctlplane_disks: []
+extra_worker_disks: []
+extra_networks: []
+extra_ctlplane_networks: []
+extra_worker_networks: []
+extra_args: []
+extra_ctlplane_args: []
+extra_worker_args: []
+extra_scripts: []
+sslip: false
+virtual_router_id:
+threaded: false
+ctlplanes_threaded: false
+workers_threaded: false
+keys: []
+tempkey: false
+autoscale: false
+async: false
+storedparameters: true
+token_expiry: "0s"
+autolabel: true

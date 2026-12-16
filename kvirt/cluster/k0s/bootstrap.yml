@@ -1,0 +1,54 @@
+{% if extra_ctlplane_networks %}
+ {% set extra_networks = extra_ctlplane_networks %}
+{% endif %}
+{% if extra_ctlplane_disks %}
+ {% set extra_disks = extra_ctlplane_disks %}
+{% endif %}
+
+{{ cluster }}-ctlplane-0:
+{% set primary_network = {'name': network} %}
+{% if config_type in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] %}
+{% set _= primary_network.__setitem__("reservedns", cloud_dns) %}
+{% set _= primary_network.__setitem__("alias", ["api.%s.%s" % (cluster, domain)]) %}
+{% endif %}
+ image: {{ image }}
+{% if kubevirt_disk_size != None and config_type == 'kubevirt' %}
+ kubevirt_disk_size: {{ kubevirt_disk_size }}
+{% endif %}
+ pool: {{ pool or config_pool }}
+ keys: {{ keys }}
+ numcpus: {{ ctlplane_numcpus | default(numcpus, numcpus) }}
+ memory: {{ ctlplane_memory | default(memory, memory) }}
+ enableroot: true
+ domain: {{ domain }}
+ notify: {{ notify }}
+ notifycmd: {{ notifycmd }}
+{% if not async or ctlplanes|int > 1 or workers|int > 0 %}
+ wait: true
+ finishfiles:
+ - origin: /root/kubeconfig
+   path: ~/.kcli/clusters/{{ cluster }}/auth/kubeconfig
+ - origin: /root/controller-token
+   path: ~/.kcli/clusters/{{ cluster }}/auth/controller-token
+ - origin: /root/worker-token
+   path: ~/.kcli/clusters/{{ cluster }}/auth/worker-token
+{% endif %}
+ nets: {{ [primary_network] + extra_networks }}
+ disks: {{ [disk_size] + extra_disks }}
+ files:
+ - bootstrap.sh
+ - deploy.sh
+{% if config_type not in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] and api_ip != None %}
+ - keepalived.conf
+ - keepalived.sh
+{% endif %}
+{% if 'manifests'|find_manifests %}
+ - path: /root/manifests
+   origin: manifests
+   currentdir: true
+{% endif %}
+{% for script in extra_scripts|default([]) %}
+ - {{ script }}
+{% endfor %}
+ cmds:
+ - bash /root/deploy.sh
