@@ -7,6 +7,9 @@ spec:
   storage:
     deviceClasses:
     - name: {{ lvms_vg }}
+{% if lvms_node_selector %}
+      nodeSelector: {{ lvms_node_selector | tojson }}
+{% endif %}
       thinPoolConfig:
         name: {{ lvms_vg }}-thin-pool
         sizePercent: {{ lvms_thinpool_percent }}

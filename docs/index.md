@@ -1887,6 +1887,23 @@ apps:
 - lvms-operator
 ```
 
+To restrict LVMS to nodes with storage disks, set `lvms_node_selector` in the app parameters. It accepts the Kubernetes `NodeSelector` structure (`nodeSelectorTerms`, not a label map) and applies to the LVMCluster device class. For example, when only `mycluster-ctlplane-1.example.com` has an additional `/dev/vdb` disk:
+
+```yaml
+apps:
+- name: lvms-operator
+  lvms_devices: [/dev/vdb]
+  lvms_node_selector:
+    nodeSelectorTerms:
+    - matchExpressions:
+      - key: kubernetes.io/hostname
+        operator: In
+        values:
+        - mycluster-ctlplane-1.example.com
+```
+
+The default is `{}`, which omits the device class node selector and preserves the existing behavior. This setting selects nodes for LVMS; it does not attach disks to them.
+
 You can also deploy ODF by using the following snippet
 
 ```
