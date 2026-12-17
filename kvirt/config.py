@@ -2122,6 +2122,8 @@ class Kconfig(Kbaseconfig):
             image = profile.get('image', template)
             size = int(profile.get('size', 10))
             thin = profile.get('thin', True)
+            diskoverrides = {key: profile[key] for key in ['cache', 'driver_extra', 'logical_block_size',
+                                                           'physical_block_size'] if key in profile}
             if pool is None:
                 error(f"Missing Key Pool for disk section {disk}. Not creating it...")
                 continue
@@ -2136,7 +2138,7 @@ class Kconfig(Kbaseconfig):
                 for vm in vms:
                     pprint(f"Adding disk {disk} to {vm}")
                     k.add_disk(name=vm, size=size, pool=pool, image=image, shareable=shareable, existing=newdisk,
-                               thin=thin)
+                               thin=thin, overrides=diskoverrides)
             else:
                 newdisk = k.create_disk(disk, size=size, pool=pool, image=image, thin=thin)
                 if newdisk is None:
@@ -2146,7 +2148,7 @@ class Kconfig(Kbaseconfig):
                     for vm in vms:
                         pprint(f"Adding disk {disk} to {vm}")
                         k.add_disk(name=vm, size=size, pool=pool, image=image, shareable=shareable,
-                                   existing=newdisk, thin=thin)
+                                   existing=newdisk, thin=thin, overrides=diskoverrides)
         if containerentries and not onlyassets:
             cont = Kcontainerconfig(self, client=self.containerclient).cont
             pprint("Deploying Containers...")
