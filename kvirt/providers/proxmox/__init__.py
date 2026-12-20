@@ -10,6 +10,7 @@ from pathlib import Path
 import proxmoxer
 from proxmoxer.tools import Tasks
 import re
+import shlex
 from subprocess import CalledProcessError, call, check_call
 import time
 from textwrap import dedent
@@ -210,15 +211,16 @@ class Kproxmox(Kbase):
         # Download image in /var/lib/vz/images/0
         downloadpath = "/var/lib/vz/images/0"
         ssh_user = "root"
+        ssh_target = shlex.quote(f'{ssh_user}@{pve_node["ip"]}')
 
         downloadcmds = [
             f"mkdir -p {downloadpath}",
-            f"curl -L '{url}' -o {downloadpath}/{shortimage}",
+            f"curl -L {shlex.quote(url)} -o {downloadpath}/{shlex.quote(shortimage)}",
         ]
         if uncompresscmd:
-            downloadcmds.append(f"{uncompresscmd} {downloadpath}/{shortimage}")
+            downloadcmds.append(f"{uncompresscmd} {downloadpath}/{shlex.quote(shortimage)}")
             shortimage = Path(shortimage).stem
-        sshcmd = f'ssh {ssh_user}@{pve_node["ip"]} "{" && ".join(downloadcmds)}"'
+        sshcmd = f'ssh {ssh_target} {shlex.quote(" && ".join(downloadcmds))}'
         pprint(f"Downloading image {name} on {pve_node['name']}...")
         code = call(sshcmd, shell=True)
         if code != 0:
@@ -245,7 +247,7 @@ class Kproxmox(Kbase):
 
         # Remove image in /var/lib/vz/images/0
         pprint(f"Removing image {downloadpath}/{shortimage} on {pve_node['name']}...")
-        sshcmd = f'ssh {ssh_user}@{pve_node["ip"]} "rm {downloadpath}/{shortimage}"'
+        sshcmd = f'ssh {ssh_target} {shlex.quote(f"rm {downloadpath}/{shlex.quote(shortimage)}")}'
         code = call(sshcmd, shell=True)
         if code != 0:
             warning("Unable to delete image.")
