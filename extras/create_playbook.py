@@ -64,7 +64,9 @@ playbook_template = """---
 {% endfor %}"""
 
 
-def create_vm_playbook(env, name, profile, overrides={}):
+def create_vm_playbook(env, name, profile, overrides=None):
+    if overrides is None:
+        overrides = {}
     jinjadir = os.path.dirname(jinjafilters.__file__)
     if not os.path.exists('filter_plugins'):
         pprint("Creating symlink to kcli jinja filters")
@@ -108,7 +110,9 @@ def create_vm_playbook(env, name, profile, overrides={}):
     print(playbookfile)
 
 
-def create_playbook(baseconfig, plan, inputfile, overrides={}):
+def create_playbook(baseconfig, plan, inputfile, overrides=None):
+    if overrides is None:
+        overrides = {}
     playbooktmpdir = TemporaryDirectory()
     playbookdir = playbooktmpdir.name
     with open(f'{playbookdir}/playbook.j2', 'w') as f:
