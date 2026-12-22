@@ -1,0 +1,57 @@
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  name: 99-master-nvme-container-storage
+  labels:
+    machineconfiguration.openshift.io/role: master
+spec:
+  config:
+    ignition:
+      version: 3.2.0
+    systemd:
+      units:
+        - name: var-lib-containers.mount
+          enabled: true
+          contents: |
+            [Unit]
+            Description=Mount NVMe RAID0 for container storage
+            Before=crio.service kubelet.service
+            After=setup-nvme-raid.service
+            Wants=setup-nvme-raid.service
+            ConditionPathExists=/dev/md/nvme-raid
+
+            [Mount]
+            What=/dev/md/nvme-raid
+            Where=/var/lib/containers
+            Type=xfs
+            Options=defaults,prjquota,nofail
+
+            [Install]
+            WantedBy=local-fs.target
+        - name: setup-nvme-raid.service
+          enabled: true
+          contents: |
+            [Unit]
+            Description=Setup NVMe RAID0 array for container storage
+            Before=var-lib-containers.mount
+            After=local-fs-pre.target
+            ConditionPathExists=!/dev/md/nvme-raid
+
+            [Service]
+            Type=oneshot
+            RemainAfterExit=yes
+            TimeoutStartSec=60
+            ExecStart=/bin/bash -c '\
+              DISKS=""; \
+              for dev in /dev/nvme*n1; do \
+                [ "$dev" = "/dev/nvme0n1" ] && continue; \
+                model=$(cat /sys/block/$(basename $dev)/device/model 2>/dev/null); \
+                echo "$model" | grep -q "Instance Storage" && DISKS="$DISKS $dev"; \
+              done; \
+              if [ -z "$DISKS" ]; then echo "No instance storage NVMe found"; exit 0; fi; \
+              COUNT=$(echo $DISKS | wc -w); \
+              mdadm --create /dev/md/nvme-raid --level=0 --raid-devices=$COUNT $DISKS --force --run; \
+              mkfs.xfs -f /dev/md/nvme-raid'
+
+            [Install]
+            WantedBy=local-fs.target

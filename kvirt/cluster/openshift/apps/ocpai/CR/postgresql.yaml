@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgresql-maas-credentials
+  namespace: redhat-ods-applications
+type: Opaque
+stringData:
+  POSTGRESQL_USER: maas
+  POSTGRESQL_PASSWORD: maaspassword
+  POSTGRESQL_DATABASE: maas
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql-maas
+  namespace: redhat-ods-applications
+  labels:
+    app: postgresql-maas
+spec:
+  selector:
+    app: postgresql-maas
+  ports:
+    - port: 5432
+      targetPort: 5432
+  clusterIP: None
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgresql-maas
+  namespace: redhat-ods-applications
+  labels:
+    app: postgresql-maas
+spec:
+  serviceName: postgresql-maas
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgresql-maas
+  template:
+    metadata:
+      labels:
+        app: postgresql-maas
+    spec:
+      containers:
+        - name: postgresql
+          image: registry.redhat.io/rhel9/postgresql-15:latest
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: postgresql-maas-credentials
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/pgsql/data
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          livenessProbe:
+            exec:
+              command: ["/usr/libexec/check-container", "--live"]
+            initialDelaySeconds: 120
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command: ["/usr/libexec/check-container"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 10Gi

@@ -1,0 +1,34 @@
+apiVersion: infrastructure.opendatahub.io/v1
+kind: HardwareProfile
+metadata:
+  annotations:
+    opendatahub.io/dashboard-feature-visibility: '[]'
+    opendatahub.io/disabled: 'false'
+    opendatahub.io/display-name: NVIDIA L4 x2 (Medium)
+  labels:
+    app.kubernetes.io/part-of: hardwareprofile
+    app.opendatahub.io/hardwareprofile: "true"
+  name: nvidia-l4-medium
+  namespace: redhat-ods-applications
+spec:
+  identifiers:
+    - identifier: nvidia.com/gpu
+      displayName: NVIDIA L4 GPU
+      resourceType: Accelerator
+      defaultCount: 2
+      minCount: 2
+      maxCount: 2
+
+    - identifier: cpu
+      displayName: CPU
+      resourceType: CPU
+      defaultCount: 8
+      minCount: 4
+      maxCount: 16
+
+    - identifier: memory
+      displayName: Memory
+      resourceType: Memory
+      defaultCount: 32Gi
+      minCount: 16Gi
+      maxCount: 64Gi

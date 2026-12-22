@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: qwen3-14b-chat-template
+  namespace: qwen3-14b
+data:
+  template.jinja: |
+    {%- for message in messages %}
+    {%- if message['role'] == 'system' %}
+    {{- '<|im_start|>system\n' + message['content'] + '\n/no_think<|im_end|>\n' }}
+    {%- elif message['role'] == 'user' %}
+    {{- '<|im_start|>user\n' + message['content'] + '/no_think<|im_end|>\n' }}
+    {%- elif message['role'] == 'assistant' %}
+    {%- if message.get('tool_calls') %}
+    {{- '<|im_start|>assistant\n' }}
+    {%- for tool_call in message['tool_calls'] %}
+    {{- '<tool_call>\n' }}
+    {{- '{"name": "' + tool_call['function']['name'] + '", "arguments": ' + tool_call['function']['arguments'] + '}\n' }}
+    {{- '</tool_call>\n' }}
+    {%- endfor %}
+    {{- '<|im_end|>\n' }}
+    {%- else %}
+    {{- '<|im_start|>assistant\n' + message['content'] + '<|im_end|>\n' }}
+    {%- endif %}
+    {%- elif message['role'] == 'tool' %}
+    {{- '<|im_start|>user\n<tool_response>\n' + message['content'] + '\n</tool_response><|im_end|>\n' }}
+    {%- endif %}
+    {%- endfor %}
+    {%- if add_generation_prompt %}
+    {{- '<|im_start|>assistant\n' }}
+    {%- endif %}

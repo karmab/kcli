@@ -1,0 +1,27 @@
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: qwen3-0-6b
+  namespace: qwen3-0-6b
+spec:
+  modelRef:
+    kind: LLMInferenceService
+    name: qwen3-0-6b
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: default-subscription
+  namespace: models-as-a-service
+  annotations:
+    openshift.io/display-name: default-subscription
+spec:
+  owner:
+    groups:
+      - name: system:cluster-admins
+  modelRefs:
+    - name: qwen3-0-6b
+      namespace: qwen3-0-6b
+      tokenRateLimits:
+        - limit: 1000000
+          window: "24h"

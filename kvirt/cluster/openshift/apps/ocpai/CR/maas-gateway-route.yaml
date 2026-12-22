@@ -1,0 +1,19 @@
+# Apply after the gateway service is running.
+# Replace ${CLUSTER_DOMAIN} with your cluster domain.
+# The destinationCACertificate is injected at apply time from the README step.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: maas-gateway-route
+  namespace: openshift-ingress
+spec:
+  host: maas.apps.${CLUSTER_DOMAIN}
+  to:
+    kind: Service
+    name: maas-default-gateway-maas-gateway-class
+    weight: 100
+  port:
+    targetPort: 443
+  tls:
+    termination: reencrypt
+    insecureEdgeTerminationPolicy: Redirect

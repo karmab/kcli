@@ -1,0 +1,25 @@
+apiVersion: ogx.io/v1beta1
+kind: OGXServer
+metadata:
+  name: ogx-genai-playground
+  namespace: qwen3-0-6b
+  labels:
+    opendatahub.io/dashboard: "true"
+spec:
+  distribution:
+    name: rh
+  overrideConfig:
+    name: ogx-server-config
+    key: config.yaml
+  network:
+    externalAccess:
+      enabled: false
+  workload:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 250m
+        memory: 500Mi
+      limits:
+        cpu: "2"
+        memory: 12Gi

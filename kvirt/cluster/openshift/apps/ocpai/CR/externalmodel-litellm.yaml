@@ -1,0 +1,55 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gemini-api-key
+  namespace: gemini
+type: Opaque
+stringData:
+  api-key: fake
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: ExternalModel
+metadata:
+  name: flash-2
+  namespace: gemini
+spec:
+  provider: openai
+  endpoint: litellm.karmab.sysdeseng.com
+  targetModel: gemini
+  credentialRef:
+    name: gemini-api-key
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: flash-2
+  namespace: gemini
+spec:
+  modelRef:
+    kind: ExternalModel
+    name: flash-2
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: gemini-subscription
+  namespace: models-as-a-service
+  annotations:
+    openshift.io/display-name: gemini-subscription
+spec:
+  owner:
+    groups:
+      - name: system:cluster-admins
+  modelRefs:
+    - name: flash-2
+      namespace: gemini
+      tokenRateLimits:
+        - limit: 100000
+          window: "1h"
+# After applying, patch the HTTPRoute to strip the path prefix
+# (LiteLLM expects /v1/... not /gemini/flash-2/v1/...):
+#
+# oc patch httproute flash-2 -n gemini --type='json' -p='[
+#   {"op":"add","path":"/spec/rules/0/filters/-","value":{"type":"URLRewrite","urlRewrite":{"path":{"type":"ReplacePrefixMatch","replacePrefixMatch":"/"}}}},
+#   {"op":"add","path":"/spec/rules/1/filters/-","value":{"type":"URLRewrite","urlRewrite":{"path":{"type":"ReplacePrefixMatch","replacePrefixMatch":"/"}}}}
+# ]'

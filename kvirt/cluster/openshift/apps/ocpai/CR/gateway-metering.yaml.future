@@ -1,0 +1,46 @@
+# Gateway-level metering via external-metering-streaming plugin
+# Requires: PRs #320 + #332 merged in opendatahub-io/ai-gateway-payload-processing
+# Requires: framework v0.1.0-rc.2+, maas-headers-guard, stream-usage-enforcer
+#
+# Apply on each cluster:
+#   oc apply -f gateway-metering.yaml
+#
+# Then retire the openmeter-collector pods:
+#   oc delete deployment openmeter-collector -n openshift-monitoring
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openmeter-api-key
+  namespace: openshift-ingress
+type: Opaque
+stringData:
+  api-key: kpat_OAXWxKdZQ4AvH3OrtojefBzTpBQxv3FNaelwnY8nmWZQPNS9g
+---
+apiVersion: gateway.ai.opendatahub.io/v1alpha1
+kind: PayloadProcessorConfig
+metadata:
+  name: maas-metering
+  namespace: openshift-ingress
+spec:
+  gatewayRef:
+    name: maas-default-gateway
+    namespace: openshift-ingress
+
+  plugins:
+    - type: external-metering-streaming
+      name: metering
+      parameters:
+        meteringURL: https://eu.api.konghq.com/v3/openmeter/events
+        failOpen: true
+        featureKey: inference-tokens
+        source: maas-gateway
+        timeoutSeconds: 5
+
+  profiles:
+    - name: default
+      plugins:
+        request:
+          - pluginRef: metering
+        response:
+          - pluginRef: metering

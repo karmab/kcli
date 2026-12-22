@@ -1,0 +1,261 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openmeter-collector-script
+  namespace: qwen3-0-6b
+data:
+  collector.py: |
+    import json
+    import os
+    import ssl
+    import time
+    import urllib.request
+    import uuid
+    from datetime import datetime, timezone
+
+    OPENMETER_URL = os.environ["OPENMETER_URL"]
+    OPENMETER_KEY = os.environ["OPENMETER_KEY"]
+    SCRAPE_INTERVAL = int(os.environ.get("SCRAPE_INTERVAL", "15"))
+    MODEL_NAME = os.environ.get("MODEL_NAME", "qwen3-0-6b")
+    PROVIDER = os.environ.get("PROVIDER", "vllm")
+    SOURCE = os.environ.get("SOURCE", "vai-cluster")
+    SUBJECT = os.environ.get("SUBJECT", "inference-collector")
+
+    METRICS_SERVICE = os.environ.get("METRICS_SERVICE", "qwen3-0-6b-kserve-workload-svc")
+    METRICS_PORT = os.environ.get("METRICS_PORT", "8000")
+
+    K8S_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    K8S_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    K8S_NS_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+    prev_prompt = 0.0
+    prev_generation = 0.0
+    prev_success = 0.0
+    prev_errors = 0.0
+
+    def get_namespace():
+        with open(K8S_NS_PATH) as f:
+            return f.read().strip()
+
+    def get_pod_ips():
+        ns = get_namespace()
+        with open(K8S_TOKEN_PATH) as f:
+            token = f.read().strip()
+        ctx = ssl.create_default_context(cafile=K8S_CA_PATH)
+        url = (
+            f"https://kubernetes.default.svc/api/v1/namespaces/{ns}"
+            f"/endpoints/{METRICS_SERVICE}"
+        )
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, context=ctx) as resp:
+            data = json.loads(resp.read())
+        ips = []
+        for subset in data.get("subsets", []):
+            for addr in subset.get("addresses", []):
+                ips.append(addr["ip"])
+        return ips
+
+    def scrape_pod(ip):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        url = f"https://{ip}:{METRICS_PORT}/metrics"
+        req = urllib.request.Request(url)
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=5) as resp:
+                return resp.read().decode()
+        except Exception as e:
+            print(f"  Failed to scrape {ip}: {e}")
+            return ""
+
+    def parse_counter(text, metric_name):
+        total = 0.0
+        for line in text.splitlines():
+            if line.startswith(metric_name + "{"):
+                total += float(line.split()[-1])
+        return total
+
+    def parse_http_errors(text):
+        total = 0.0
+        for line in text.splitlines():
+            if line.startswith("http_requests_total{") and '"2xx"' not in line:
+                total += float(line.split()[-1])
+        return total
+
+    def send_event(event_type, value, extra_data=None):
+        if value <= 0:
+            return
+        data = {
+            "model": MODEL_NAME,
+            "provider": PROVIDER,
+            "type": event_type,
+            "tokens": "0",
+            "count": "0",
+        }
+        if event_type in ("input", "output"):
+            data["tokens"] = str(int(value))
+            data["http_status"] = "200"
+        else:
+            data["count"] = str(int(value))
+        if extra_data:
+            data.update(extra_data)
+        event = {
+            "specversion": "1.0",
+            "type": "kong.llm_request",
+            "id": str(uuid.uuid4()),
+            "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            "source": SOURCE,
+            "subject": SUBJECT,
+            "data": data,
+        }
+        body = json.dumps(event).encode()
+        req = urllib.request.Request(
+            OPENMETER_URL,
+            data=body,
+            headers={
+                "Content-Type": "application/cloudevents+json",
+                "Authorization": f"Bearer {OPENMETER_KEY}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                status = resp.status
+        except Exception as e:
+            status = str(e)
+        label = f"{int(value)} tokens" if event_type in ("input", "output") else f"{int(value)} requests"
+        print(f"  Sent {event_type} {label} -> {status}")
+
+    def run():
+        global prev_prompt, prev_generation, prev_success, prev_errors
+        print(f"OpenMeter collector starting (interval={SCRAPE_INTERVAL}s)")
+        while True:
+            try:
+                ips = get_pod_ips()
+                total_prompt = 0.0
+                total_generation = 0.0
+                total_success = 0.0
+                total_errors = 0.0
+                for ip in ips:
+                    metrics = scrape_pod(ip)
+                    total_prompt += parse_counter(metrics, "vllm:prompt_tokens_total")
+                    total_generation += parse_counter(metrics, "vllm:generation_tokens_total")
+                    total_success += parse_counter(metrics, "vllm:request_success_total")
+                    total_errors += parse_http_errors(metrics)
+
+                delta_prompt = total_prompt - prev_prompt
+                delta_generation = total_generation - prev_generation
+                delta_success = total_success - prev_success
+                delta_errors = total_errors - prev_errors
+
+                has_activity = delta_prompt > 0 or delta_generation > 0 or delta_success > 0 or delta_errors > 0
+                if has_activity:
+                    ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+                    print(f"[{ts}] prompt +{int(delta_prompt)} gen +{int(delta_generation)} req +{int(delta_success)} err +{int(delta_errors)}")
+                    send_event("input", delta_prompt)
+                    send_event("output", delta_generation)
+                    send_event("request_count", delta_success, {"http_status": "200"})
+                    send_event("error_count", delta_errors)
+
+                prev_prompt = total_prompt
+                prev_generation = total_generation
+                prev_success = total_success
+                prev_errors = total_errors
+            except Exception as e:
+                print(f"Error: {e}")
+            time.sleep(SCRAPE_INTERVAL)
+
+    if __name__ == "__main__":
+        run()
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openmeter-credentials
+  namespace: qwen3-0-6b
+type: Opaque
+stringData:
+  api-key: kpat_OAXWxKdZQ4AvH3OrtojefBzTpBQxv3FNaelwnY8nmWZQPNS9g
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openmeter-collector
+  namespace: qwen3-0-6b
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openmeter-collector
+  template:
+    metadata:
+      labels:
+        app: openmeter-collector
+    spec:
+      serviceAccountName: openmeter-collector
+      containers:
+        - name: collector
+          image: registry.access.redhat.com/ubi9/python-311:latest
+          command: ["python3", "/opt/collector/collector.py"]
+          env:
+            - name: OPENMETER_URL
+              value: "https://eu.api.konghq.com/v3/openmeter/events"
+            - name: OPENMETER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: openmeter-credentials
+                  key: api-key
+            - name: SCRAPE_INTERVAL
+              value: "15"
+            - name: MODEL_NAME
+              value: "qwen3-0-6b"
+            - name: PROVIDER
+              value: "vllm"
+            - name: SOURCE
+              value: "vai-cluster"
+            - name: SUBJECT
+              value: "vai-inference"
+          volumeMounts:
+            - name: script
+              mountPath: /opt/collector
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: script
+          configMap:
+            name: openmeter-collector-script
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openmeter-collector
+  namespace: qwen3-0-6b
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openmeter-collector
+  namespace: qwen3-0-6b
+rules:
+  - apiGroups: [""]
+    resources: ["endpoints"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openmeter-collector
+  namespace: qwen3-0-6b
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: openmeter-collector
+subjects:
+  - kind: ServiceAccount
+    name: openmeter-collector
+    namespace: qwen3-0-6b

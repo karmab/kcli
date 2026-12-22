@@ -1,0 +1,12 @@
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata:
+  name: default-auth-policy
+  namespace: models-as-a-service
+spec:
+  modelRefs:
+    - name: qwen3-0-6b
+      namespace: qwen3-0-6b
+  subjects:
+    groups:
+      - name: system:cluster-admins
