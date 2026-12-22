@@ -13,9 +13,6 @@ api.{{ cluster }}:
 {% endif %}
  ports:
  - 6443
- - 8132
- - 8133
- - 9443
  vms:
 {% for num in range(0, ctlplanes|int) %}
  - {{ cluster }}-ctlplane-{{ num }}

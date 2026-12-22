@@ -8,8 +8,12 @@ set -euo pipefail
 {% set extra_args = extra_ctlplane_args %}
 {% endif %}
 
+{# with a cloud loadbalancer, nodes reach the ctlplanes directly through k0s node-local load balancing #}
+{% set nllb = config_type in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] and cloud_lb|default(False) %}
 {% set join_target = first_ip %}
-{% if scale|default(False) and '%s-ctlplane-0' % cluster in name %}
+{% if nllb %}
+{% set join_target = None %}
+{% elif scale|default(False) and '%s-ctlplane-0' % cluster in name %}
 {% set join_target = '{0}-ctlplane-1'.format(cluster)|kcli_info('ip', client) %}
 {% elif api_ip != None and not api_ip.startswith('api.') %}
 {% set join_target = api_ip %}
@@ -79,7 +83,7 @@ spec:
     address: ${NODE_IP}
     port: 6443
     k0sApiPort: 9443
-{% if api_ip != None %}
+{% if api_ip != None and not nllb %}
     externalAddress: ${API_IP}
 {% endif %}
     sans:
@@ -94,6 +98,11 @@ spec:
     type: etcd
   network:
     provider: {{ k0s_provider }}
+{% if nllb %}
+    nodeLocalLoadBalancing:
+      enabled: true
+      type: EnvoyProxy
+{% endif %}
 EOF
 
 {% set run_as_worker = enable_worker|default(False) or workers|int == 0 %}

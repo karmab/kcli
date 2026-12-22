@@ -48,13 +48,14 @@ def _set_cloud_lb(config, cluster, data):
     return ctlplanes == 1 or (data['cloud_lb'] and lb is not None)
 
 
-def _ensure_join_token(config, cluster, role, clusterdir, ctlplanes=1, token_expiry='0s'):
+def _ensure_join_token(config, cluster, role, clusterdir, ctlplanes=1, token_expiry='0s', reuse=True):
     token_expiry = str(token_expiry or '0s')
     token_role = 'controller' if role == 'ctlplanes' else 'worker'
     authdir = f"{clusterdir}/auth"
     token_path = f"{authdir}/{token_role}-token"
-    expiring_token = token_expiry not in ['0s', '0']
-    if not expiring_token and os.path.exists(token_path) and os.path.getsize(token_path) > 0:
+    if token_expiry not in ['0s', '0']:
+        reuse = False
+    if reuse and os.path.exists(token_path) and os.path.getsize(token_path) > 0:
         return True
     os.makedirs(authdir, exist_ok=True)
     candidates = []
@@ -169,9 +170,11 @@ def scale(config, plandir, cluster, overrides):
                 warning("Scaling up of ctlplanes won't work cleanly without virtual_router_id and auth_pass")
         if role == 'workers' and role_overrides.get('workers', 0) == 0:
             continue
+        # with a cloud loadbalancer, a token targets the ctlplane issuing it, so get it from a running one
         if not _ensure_join_token(config, cluster, role, clusterdir,
                                   ctlplanes=data.get('ctlplanes', 1),
-                                  token_expiry=data.get('token_expiry', '0s')):
+                                  token_expiry=data.get('token_expiry', '0s'),
+                                  reuse=provider not in cloud_providers or not cloud_lb):
             msg = f"Could not obtain k0s join token for {role}"
             return {'result': 'failure', 'reason': msg}
         if vmrules_all_names:

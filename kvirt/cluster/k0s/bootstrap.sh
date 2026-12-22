@@ -5,6 +5,9 @@ set -euo pipefail
 {% set extra_args = extra_ctlplane_args %}
 {% endif %}
 
+{# with a cloud loadbalancer, nodes reach the ctlplanes directly through k0s node-local load balancing #}
+{% set nllb = config_type in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] and cloud_lb|default(False) %}
+
 if ! command -v curl >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
@@ -65,7 +68,7 @@ spec:
     address: ${NODE_IP}
     port: 6443
     k0sApiPort: 9443
-{% if api_ip != None %}
+{% if api_ip != None and not nllb %}
     externalAddress: ${API_IP}
 {% endif %}
     sans:
@@ -80,6 +83,11 @@ spec:
     type: etcd
   network:
     provider: {{ k0s_provider }}
+{% if nllb %}
+    nodeLocalLoadBalancing:
+      enabled: true
+      type: EnvoyProxy
+{% endif %}
 EOF
 
 if [ -d /root/manifests ]; then
@@ -113,7 +121,6 @@ if ! k0s kubectl get --raw='/readyz' >/dev/null 2>&1; then
 fi
 
 k0s kubeconfig admin > /root/kubeconfig
-sed -i "s/localhost/${API_IP}/g; s/127\.0\.0\.1/${API_IP}/g" /root/kubeconfig
 chown root:root /root/kubeconfig
 chmod 600 /root/kubeconfig
 export KUBECONFIG=/root/kubeconfig
@@ -149,3 +156,6 @@ tar xzvfC "cilium-linux-${CILIUM_ARCH}.tar.gz" /usr/local/bin
 rm -f "cilium-linux-${CILIUM_ARCH}.tar.gz"
 KUBECONFIG=/root/kubeconfig cilium install
 {% endif %}
+
+# k0s sets the ip of this node there, which clients might not reach
+sed -i "s#server: https://.*:6443#server: https://${API_IP}:6443#" /root/kubeconfig

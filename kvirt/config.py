@@ -2969,7 +2969,8 @@ class Kconfig(Kbaseconfig):
                         continue
                     if not k0s._ensure_join_token(self, k0s_cluster, role, clusterdir,
                                                   ctlplanes=data.get('ctlplanes', 1),
-                                                  token_expiry=data.get('token_expiry', '0s')):
+                                                  token_expiry=data.get('token_expiry', '0s'),
+                                                  reuse=self.type not in k0s.cloud_providers or not data['cloud_lb']):
                         error(f"Could not obtain k0s join token for {role}")
                         sys.exit(1)
                 overrides['cloud_lb'] = data['cloud_lb']

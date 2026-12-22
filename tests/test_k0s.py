@@ -152,7 +152,7 @@ class TestK0sTemplates(unittest.TestCase):
                          enable_worker=True, no_taints=False)
         cloud_lb = yaml.safe_load(self.env.get_template('cloud_lb_api.yml').render(**ctx))
         lb = cloud_lb['api.myk0s']
-        self.assertEqual(lb['ports'], [6443, 8132, 8133, 9443])
+        self.assertEqual(lb['ports'], [6443])
         self.assertEqual(lb['vms'], ['myk0s-ctlplane-0', 'myk0s-ctlplane-1', 'myk0s-ctlplane-2'])
 
         bootstrap_sh = self.env.get_template('bootstrap.sh').render(**ctx)
@@ -618,14 +618,15 @@ class TestK0sVersion(unittest.TestCase):
 
 
 class TestK0sJoinToken(unittest.TestCase):
-    def _mint(self, clusterdir, token_expiry):
+    def _mint(self, clusterdir, token_expiry, **kwargs):
         cfg = _mock_config()
         pipe = MagicMock()
         pipe.read.return_value = 'fresh-worker-token\n'
         with patch.object(k0s, '_ssh_credentials', return_value=('root', '192.168.122.10', None)), \
              patch.object(k0s, 'ssh', return_value='ssh root@ctl k0s token create') as mock_ssh, \
              patch('os.popen', return_value=pipe):
-            result = k0s._ensure_join_token(cfg, 'tk0s', 'workers', clusterdir, token_expiry=token_expiry)
+            result = k0s._ensure_join_token(cfg, 'tk0s', 'workers', clusterdir, token_expiry=token_expiry,
+                                            **kwargs)
         self.assertTrue(result)
         with open(os.path.join(clusterdir, 'auth/worker-token')) as f:
             return f.read().strip(), mock_ssh
@@ -658,6 +659,13 @@ class TestK0sJoinToken(unittest.TestCase):
             self.assertEqual(token, 'fresh-worker-token')
             self.assertIn('--expiry=24h', mock_ssh.call_args.kwargs['cmd'])
             self.assertIn('--role=worker', mock_ssh.call_args.kwargs['cmd'])
+
+    def test_token_is_minted_again_without_reuse(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clusterdir = _write_params(tmpdir, 'tk0s', {'cluster': 'tk0s'})
+            token, mock_ssh = self._mint(clusterdir, '0s', reuse=False)
+            self.assertEqual(token, 'fresh-worker-token')
+            mock_ssh.assert_called_once()
 
 
 class TestK0sCloudLb(unittest.TestCase):
@@ -727,9 +735,11 @@ class TestK0sCloudLb(unittest.TestCase):
             cfg = _mock_config(provider='gcp')
             cfg.list_loadbalancers.return_value = [['api-gk0s', '34.1.2.3']]
             with patch.dict(os.environ, {'HOME': tmpdir}), \
-                 patch.object(k0s, '_ensure_join_token', return_value=True):
+                 patch.object(k0s, '_ensure_join_token', return_value=True) as mock_token:
                 res = k0s.scale(cfg, str(K0S_DIR), 'gk0s', {'ctlplanes': 5})
             self.assertEqual(res['result'], 'success')
+            # the cached token targets the ctlplane which issued it, which might be gone
+            self.assertFalse(mock_token.call_args.kwargs['reuse'])
             passed = cfg.plan.call_args.kwargs['overrides']
             self.assertTrue(passed['cloud_lb'])
             rendered = _make_env().get_template('ctlplanes.yml').render(
@@ -782,7 +792,7 @@ class TestK0sUpdateKube(unittest.TestCase):
                  patch.object(k0s, '_ensure_join_token', return_value=True) as mock_token:
                 cfg.update_kube('uk0s', 'k0s', overrides={'workers': 2, 'version': '1.30.2+k0s.0'})
             mock_token.assert_called_once_with(cfg, 'uk0s', 'workers', clusterdir, ctlplanes=1,
-                                               token_expiry='12h')
+                                               token_expiry='12h', reuse=True)
             self.assertEqual(cfg.plan.call_args.kwargs['overrides']['version'], 'v1.30.2+k0s.0')
             with open(os.path.join(clusterdir, 'kcli_parameters.yml')) as f:
                 self.assertEqual(yaml.safe_load(f)['version'], 'v1.30.2+k0s.0')
@@ -821,8 +831,9 @@ class TestK0sUpdateKube(unittest.TestCase):
                                                                    'uk0s-ctlplane-2', 'uk0s-worker-0',
                                                                    'uk0s-worker-1']}
             with patch.dict(os.environ, {'HOME': tmpdir}), \
-                 patch.object(k0s, '_ensure_join_token', return_value=True):
+                 patch.object(k0s, '_ensure_join_token', return_value=True) as mock_token:
                 cfg.update_kube('uk0s', 'k0s', overrides={'ctlplanes': 3, 'workers': 2})
+            self.assertFalse(mock_token.call_args.kwargs['reuse'])
             passed = cfg.plan.call_args.kwargs['overrides']
             self.assertTrue(passed['cloud_lb'])
 
@@ -880,9 +891,54 @@ class TestK0sJoinRoles(unittest.TestCase):
         self.assertIn('echo "192.168.122.10 api.ctlplane-0x.karmalabs.corp" >> /etc/hosts', script)
         self.assertNotIn('192.168.122.11', script)
 
+    def test_cloud_lb_nodes_do_not_pin_api(self):
+        # nodes find the ctlplanes through node-local load balancing, not through a given ctlplane, lb or dns
+        for name in ['myk0s-worker-0', 'myk0s-ctlplane-0', 'myk0s-ctlplane-1']:
+            for extra in [{}, {'scale': True}, {'cloud_dns': True}, {'api_ip': '10.0.0.50'}]:
+                script = self._render(**self._cloud_vars(name=name, **extra))
+                self.assertNotIn('/etc/hosts', script)
+
     def test_cloud_without_lb_keeps_pinning_first_ip(self):
         script = self._render(**self._cloud_vars(name='myk0s-worker-0', ctlplanes=1, cloud_lb=False, api_ip=None))
         self.assertIn('echo "192.168.122.10 api.myk0s.karmalabs.corp" >> /etc/hosts', script)
+
+
+class TestK0sNodeLocalLoadBalancing(unittest.TestCase):
+    def _configs(self, **overrides):
+        configs = []
+        for template, name in [('bootstrap.sh', 'myk0s-ctlplane-0'), ('join.sh', 'myk0s-ctlplane-1')]:
+            script = _make_env().get_template(template).render(**_base_vars(name=name, **overrides))
+            config = script.split('cat <<EOF > /etc/k0s/k0s.yaml\n')[1].split('\nEOF\n')[0]
+            configs.append(yaml.safe_load(config)['spec'])
+        return configs
+
+    def test_enabled_with_cloud_lb(self):
+        for provider in k0s.cloud_providers:
+            for spec in self._configs(config_type=provider, ctlplanes=3, workers=2, cloud_lb=True,
+                                      api_ip='api.myk0s.karmalabs.corp'):
+                self.assertTrue(spec['network']['nodeLocalLoadBalancing']['enabled'])
+                # k0s refuses node-local load balancing along with externalAddress
+                self.assertNotIn('externalAddress', spec['api'])
+                self.assertIn('api.myk0s.karmalabs.corp', spec['api']['sans'])
+
+    def test_kubeconfig_targets_api_address(self):
+        api = 'api.myk0s.karmalabs.corp'
+        for config, expected in [({'config_type': 'aws', 'cloud_lb': True, 'ctlplanes': 3, 'api_ip': api}, api),
+                                 ({'config_type': 'aws', 'cloud_lb': False}, '54.1.2.3'),
+                                 ({'ctlplanes': 3, 'api_ip': '192.168.122.250'}, '192.168.122.250')]:
+            script = _make_env().get_template('bootstrap.sh').render(**_base_vars(**config))
+            rewrite = [line for line in script.splitlines() if line.startswith('sed') and 'server:' in line][0]
+            with tempfile.TemporaryDirectory() as tmpdir:
+                kubeconfig = os.path.join(tmpdir, 'kubeconfig')
+                Path(kubeconfig).write_text('    server: https://10.0.0.5:6443\n  name: local\n')
+                subprocess.run(['bash', '-euc', rewrite.replace('/root/kubeconfig', kubeconfig)], check=True,
+                               env={'PATH': os.environ['PATH'], 'API_IP': expected})
+                self.assertEqual(Path(kubeconfig).read_text(), f'    server: https://{expected}:6443\n  name: local\n')
+
+    def test_disabled_with_keepalived_vip(self):
+        for spec in self._configs(ctlplanes=3, workers=2, api_ip='192.168.122.250'):
+            self.assertNotIn('nodeLocalLoadBalancing', spec['network'])
+            self.assertEqual(spec['api']['externalAddress'], '${API_IP}')
 
 
 class TestK0sBootstrapCloudApiInternal(unittest.TestCase):
