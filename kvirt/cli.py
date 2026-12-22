@@ -96,7 +96,7 @@ def valid_cluster(name):
 
 def valid_plantype(name):
     if name not in PLANTYPES:
-        msg = "Invalid plan type {name}"
+        msg = f"Invalid plan type {name}"
         raise argparse.ArgumentTypeError(msg)
     return name
 
