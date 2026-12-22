@@ -6,7 +6,7 @@ metadata:
 spec:
   modelRefs:
     - name: qwen3-0-6b
-      namespace: qwen3-0-6b
+      namespace: my-first-model
   subjects:
     groups:
-      - name: system:cluster-admins
+      - name: cluster-admins

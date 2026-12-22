@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lsd-genai-playground-config
+  namespace: my-first-model
+data:
+  config.yaml: |
+    version: 2
+    distro_name: starter
+    apis:
+      - inference
+      - tool_runtime
+      - vector_io
+      - files
+      - responses
+    providers:
+      inference:
+        - provider_id: vllm
+          provider_type: remote::vllm
+          config:
+            base_url: https://qwen3-0-6b-kserve-workload-svc.my-first-model.svc.cluster.local:8000/v1
+            max_tokens: 2048
+            api_token: fake
+            network:
+              tls:
+                verify: false
+        - provider_id: vllm-qwen3-14b
+          provider_type: remote::vllm
+          config:
+            base_url: https://qwen3-14b-kserve-workload-svc.qwen3-14b.svc.cluster.local:8000/v1
+            max_tokens: 2048
+            api_token: fake
+            network:
+              tls:
+                verify: false
+      vector_io:
+        - provider_id: faiss
+          provider_type: inline::faiss
+          config:
+            persistence:
+              namespace: vector_io::faiss
+              backend: kv_default
+      files:
+        - provider_id: builtin-files
+          provider_type: inline::localfs
+          config:
+            storage_dir: /opt/app-root/src/.llama/distributions/rh/files
+            metadata_store:
+              table_name: files_metadata
+              backend: sql_default
+      tool_runtime:
+        - provider_id: model-context-protocol
+          provider_type: remote::model-context-protocol
+      responses:
+        - provider_id: builtin
+          provider_type: inline::builtin
+          config:
+            persistence:
+              agent_state:
+                namespace: agents
+                backend: kv_default
+              responses:
+                table_name: responses
+                backend: sql_default
+                max_write_queue_size: 10000
+                num_writers: 4
+    storage:
+      backends:
+        kv_default:
+          type: kv_sqlite
+          db_path: /opt/app-root/src/.llama/distributions/rh/kvstore.db
+        sql_default:
+          type: sql_sqlite
+          db_path: /opt/app-root/src/.llama/distributions/rh/sql_store.db
+      stores:
+        metadata:
+          namespace: registry
+          backend: kv_default
+        inference:
+          table_name: inference_store
+          backend: sql_default
+          max_write_queue_size: 10000
+          num_writers: 4
+    registered_resources:
+      models:
+        - model_id: Qwen/Qwen3-0.6B
+          provider_id: vllm
+        - model_id: Qwen/Qwen3-14B
+          provider_id: vllm-qwen3-14b
+      shields: []
+      vector_dbs: []
+      datasets: []
+      scoring_fns: []
+      benchmarks: []
+    server:
+      port: 8321

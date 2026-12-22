@@ -295,7 +295,7 @@ oc apply -f "${CR_DIR}/datascience.yaml"
 # v3 module framework: the per-component conditions of v2 are gone. Gate on
 # the DSC's Ready phase, then on the MaaS operator actually having deployed
 # its CRDs — those are what step 12 needs.
-wait_for "dsc default-dsc" '{.status.phase}' "Ready" 900
+wait_for "dsc default-dsc" '{.status.phase}' "Ready" 1800
 wait_msg "Waiting for the MaaS operator CRDs..."
 until oc get crd maassubscriptions.maas.opendatahub.io &>/dev/null; do sleep 10; done
 ok "MaaS CRDs established"

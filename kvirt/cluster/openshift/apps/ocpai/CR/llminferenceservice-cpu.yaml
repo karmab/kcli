@@ -1,25 +1,25 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: phi4
+  name: my-first-model
 ---
 apiVersion: serving.kserve.io/v1alpha1
 kind: LLMInferenceService
 metadata:
-  name: phi4
-  namespace: phi4
+  name: qwen3-0-6b
+  namespace: my-first-model
   annotations:
-    opendatahub.io/hardware-profile-name: nvidia-l4-small
-    opendatahub.io/hardware-profile-namespace: redhat-ods-applications
     security.opendatahub.io/enable-auth: "true"
   labels:
     opendatahub.io/dashboard: "true"
     opendatahub.io/genai-asset: "true"
 spec:
   replicas: 1
+
   model:
-    uri: hf://microsoft/phi-4
-    name: microsoft/phi-4
+    uri: hf://Qwen/Qwen3-0.6B
+    name: Qwen/Qwen3-0.6B
+
   router:
     scheduler:
       template:
@@ -65,27 +65,27 @@ spec:
       refs:
         - name: maas-default-gateway
           namespace: openshift-ingress
+
   template:
-    tolerations:
-      - key: "nvidia.com/gpu"
-        operator: "Exists"
-        effect: "NoSchedule"
     containers:
       - name: main
-        image: vllm/vllm-openai:v0.8.5
+        image: ghcr.io/llm-d/llm-d-cpu:v0.7.0
+        args:
+          - --dtype
+          - bfloat16
+          - --max-model-len
+          - "4096"
         env:
-          - name: VLLM_USE_V1
-            value: "0"
           - name: HF_HOME
             value: "/tmp/hf_home"
-          - name: VLLM_ADDITIONAL_ARGS
-            value: "--dtype=half --max-model-len=4096 --gpu-memory-utilization=0.85 --enforce-eager"
+          - name: VLLM_TARGET_DEVICE
+            value: "cpu"
+          - name: VLLM_CPU_KVCACHE_SPACE
+            value: "4"
         resources:
           limits:
-            cpu: '4'
-            memory: 32Gi
-            nvidia.com/gpu: "2"
+            cpu: '8'
+            memory: 8Gi
           requests:
-            cpu: '2'
-            memory: 24Gi
-            nvidia.com/gpu: "2"
+            cpu: '4'
+            memory: 4Gi

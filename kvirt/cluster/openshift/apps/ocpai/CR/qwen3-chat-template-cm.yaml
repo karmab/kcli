@@ -6,7 +6,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: qwen3-chat-template
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 data:
   chat-template.jinja: |
     {%- if tools %}

@@ -1,13 +1,14 @@
+# llminferenceservice.yaml
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: qwen3-8b
+  name: my-first-model
 ---
 apiVersion: serving.kserve.io/v1alpha1
 kind: LLMInferenceService
 metadata:
-  name: qwen3-8b
-  namespace: qwen3-8b
+  name: qwen3-0-6b
+  namespace: my-first-model
   annotations:
     opendatahub.io/hardware-profile-name: nvidia-l4-small
     opendatahub.io/hardware-profile-namespace: redhat-ods-applications
@@ -16,10 +17,13 @@ metadata:
     opendatahub.io/dashboard: "true"
     opendatahub.io/genai-asset: "true"
 spec:
-  replicas: 1
+  replicas: 2  # Two vLLM pods for load distribution
+  
   model:
-    uri: hf://Qwen/Qwen3-8B
-    name: Qwen/Qwen3-8B
+    uri: hf://Qwen/Qwen3-0.6B
+    name: Qwen/Qwen3-0.6B
+  
+  # EPP Scheduler configuration
   router:
     scheduler:
       template:
@@ -65,6 +69,8 @@ spec:
       refs:
         - name: maas-default-gateway
           namespace: openshift-ingress
+  
+  # vLLM Pod configuration
   template:
     tolerations:
       - key: "nvidia.com/gpu"
@@ -72,20 +78,27 @@ spec:
         effect: "NoSchedule"
     containers:
       - name: main
-        image: vllm/vllm-openai:v0.8.5
+        image: vllm/vllm-openai:v0.8.4
         env:
           - name: VLLM_USE_V1
             value: "0"
           - name: HF_HOME
             value: "/tmp/hf_home"
           - name: VLLM_ADDITIONAL_ARGS
-            value: "--dtype=half --max-model-len=4096 --gpu-memory-utilization=0.85 --enforce-eager --enable-reasoning --reasoning-parser deepseek_r1"
+            value: "--dtype=half --max-model-len=4096 --gpu-memory-utilization=0.85 --enforce-eager --chat-template /etc/chat-template/chat-template.jinja"
+        volumeMounts:
+          - name: chat-template
+            mountPath: /etc/chat-template
         resources:
           limits:
             cpu: '2'
-            memory: 24Gi
+            memory: 12Gi
             nvidia.com/gpu: "1"
           requests:
             cpu: '1'
-            memory: 16Gi
+            memory: 8Gi
             nvidia.com/gpu: "1"
+    volumes:
+      - name: chat-template
+        configMap:
+          name: qwen3-chat-template

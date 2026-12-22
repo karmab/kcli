@@ -1,21 +1,23 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: ogx-server-config
-  namespace: qwen3-14b
+  name: llama-stack-config
+  namespace: my-first-model
   labels:
-    ogx.io/watch: "true"
     opendatahub.io/dashboard: "true"
 data:
   config.yaml: |
     version: "2"
     distro_name: rh
     apis:
-    - inference
     - responses
+    - datasetio
+    - files
+    - inference
+    - safety
+    - scoring
     - tool_runtime
     - vector_io
-    - files
     providers:
       inference:
       - provider_id: sentence-transformers
@@ -24,15 +26,15 @@ data:
       - provider_id: vllm-inference-1
         provider_type: remote::vllm
         config:
-          api_token: fake
-          base_url: https://qwen3-14b-kserve-workload-svc.qwen3-14b.svc.cluster.local:8000/v1
-          max_tokens: 2048
-          tls_verify: false
+          api_token: ${env.VLLM_API_TOKEN_1:=fake}
+          base_url: https://qwen3-0-6b-kserve-workload-svc.my-first-model.svc.cluster.local:8000/v1
+          max_tokens: ${env.VLLM_MAX_TOKENS:=4096}
+          tls_verify: ${env.VLLM_TLS_VERIFY:=true}
       vector_io:
       - provider_id: milvus
         provider_type: inline::milvus
         config:
-          db_path: /.ogx/milvus.db
+          db_path: /opt/app-root/src/.llama/distributions/rh/milvus.db
           persistence:
             backend: kv_default
             namespace: vector_io::milvus
@@ -46,7 +48,10 @@ data:
               namespace: agents
             responses:
               backend: sql_default
+              max_write_queue_size: 10000
+              num_writers: 4
               table_name: responses
+      eval: []
       files:
       - provider_id: meta-reference-files
         provider_type: inline::localfs
@@ -54,22 +59,50 @@ data:
           metadata_store:
             backend: sql_default
             table_name: files_metadata
-          storage_dir: /.ogx/files
+          storage_dir: /opt/app-root/src/.llama/distributions/rh/files
+      datasetio:
+      - provider_id: huggingface
+        provider_type: remote::huggingface
+        config:
+          kvstore:
+            backend: kv_default
+            namespace: datasetio::huggingface
+      scoring:
+      - provider_id: basic
+        provider_type: inline::basic
+        config: {}
+      - provider_id: llm-as-judge
+        provider_type: inline::llm-as-judge
+        config: {}
       tool_runtime:
+      - provider_id: file-search
+        provider_type: inline::file-search
+        config: {}
       - provider_id: model-context-protocol
         provider_type: remote::model-context-protocol
         config: {}
+      safety: []
     metadata_store:
       type: sqlite
-      db_path: /.ogx/inference_store.db
+      db_path: /opt/app-root/src/.llama/distributions/rh/inference_store.db
     storage:
       backends:
         kv_default:
-          db_path: /.ogx/kvstore.db
+          db_path: /opt/app-root/src/.llama/distributions/rh/kvstore.db
           type: kv_sqlite
         sql_default:
-          db_path: /.ogx/sql_store.db
+          db_path: /opt/app-root/src/.llama/distributions/rh/sql_store.db
           type: sql_sqlite
+      stores:
+        conversations:
+          backend: sql_default
+          table_name: openai_conversations
+        inference:
+          backend: sql_default
+          table_name: inference_store
+        metadata:
+          backend: kv_default
+          namespace: registry
     vector_stores:
       default_provider_id: milvus
       default_embedding_model:
@@ -84,8 +117,13 @@ data:
         metadata:
           embedding_dimension: 768
       - provider_id: vllm-inference-1
-        model_id: Qwen/Qwen3-14B
+        model_id: Qwen/Qwen3-0.6B
         model_type: llm
         metadata: {}
+      shields: []
+      vector_stores: []
+      datasets: []
+      scoring_fns: []
+      benchmarks: []
     server:
       port: 8321

@@ -25,7 +25,7 @@ import json
 import os
 import sys
 from subprocess import call
-from shutil import copy2, move, which
+from shutil import copy2, move, which, copytree
 from tempfile import TemporaryDirectory
 from time import sleep
 import yaml
@@ -1765,8 +1765,14 @@ def create_app_generic(config, appname, appdir, overrides={}, outputdir=None):
             destfile = f"{outputdir if outputdir is not None else tmpdir}/{app_file}"
             with open(destfile, 'w') as f:
                 f.write(rendered)
+        directories = [d for d in os.listdir(f'{appdir}/{appname}') if os.path.isdir(f'{appdir}/{appname}/{d}')]
+        for d in directories:
+            copytree(f'{appdir}/{appname}/{d}', f'{tmpdir}/{d}', dirs_exist_ok=True)
+        destfile = f"{outputdir or tmpdir}/install.yml"
         if outputdir is None:
             os.chdir(tmpdir)
+            if os.path.exists(f"{tmpdir}/pre.sh"):
+                call(f'bash {tmpdir}/pre.sh', shell=True)
             result = call(f'bash {tmpdir}/install.sh', shell=True)
         else:
             pprint(f"Copied artifacts to {outputdir}")
@@ -1833,6 +1839,9 @@ def create_app_openshift(config, appname, appdir, overrides={}, outputdir=None):
             destfile = f"{outputdir or tmpdir}/{app_file}"
             with open(destfile, 'w') as g:
                 g.write(rendered)
+        directories = [d for d in os.listdir(f'{appdir}/{appname}') if os.path.isdir(f'{appdir}/{appname}/{d}')]
+        for d in directories:
+            copytree(f'{appdir}/{appname}/{d}', f'{tmpdir}/{d}', dirs_exist_ok=True)
         destfile = f"{outputdir or tmpdir}/install.yml"
         with open(destfile, 'w') as g:
             rendered = config.process_inputfile(cluster, f"{appdir}/install.yml.j2", overrides=appdata)

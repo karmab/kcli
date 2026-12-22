@@ -18,7 +18,7 @@ metadata:
 spec:
   owner:
     groups:
-      - name: system:cluster-admins
+      - name: cluster-admins
   modelRefs:
     - name: gemma4-12b
       namespace: gemma4-12b
@@ -37,4 +37,4 @@ spec:
       namespace: gemma4-12b
   subjects:
     groups:
-      - name: system:cluster-admins
+      - name: cluster-admins

@@ -2,7 +2,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: openmeter-collector-script
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 data:
   collector.py: |
     import json
@@ -172,7 +172,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: openmeter-credentials
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 type: Opaque
 stringData:
   api-key: kpat_OAXWxKdZQ4AvH3OrtojefBzTpBQxv3FNaelwnY8nmWZQPNS9g
@@ -181,7 +181,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: openmeter-collector
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 spec:
   replicas: 1
   selector:
@@ -234,13 +234,13 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: openmeter-collector
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: openmeter-collector
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 rules:
   - apiGroups: [""]
     resources: ["endpoints"]
@@ -250,7 +250,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: openmeter-collector
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -258,4 +258,4 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: openmeter-collector
-    namespace: qwen3-0-6b
+    namespace: my-first-model

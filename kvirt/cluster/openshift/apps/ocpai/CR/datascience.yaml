@@ -1,38 +1,51 @@
-apiVersion: datasciencecluster.opendatahub.io/v2
+apiVersion: datasciencecluster.opendatahub.io/v3
 kind: DataScienceCluster
 metadata:
   name: default-dsc
 spec:
   components:
-    aipipelines:
-      argoWorkflowsControllers:
-        managementState: Removed
-      managementState: Removed
-    dashboard:
-      managementState: Managed
-    feastoperator:
-      managementState: Removed
+    # v2 kserve.modelsAsService became the aigateway module's MaaS component
     aigateway:
       managementState: Managed
+      batchGateway:
+        managementState: Removed
       modelsAsAService:
         managementState: Managed
+    aipipelines:
+      managementState: Removed
+      argoWorkflowsControllers:
+        managementState: Removed
+    dashboard:
+      standard:
+        managementState: Managed
+      # The MaaS subscription/API-key UI
+      maasPortal:
+        managementState: Managed
+    # v2 feastoperator
+    data:
+      featureStore:
+        managementState: Removed
     kserve:
       managementState: Managed
     kueue:
-      defaultClusterQueueName: default
-      defaultLocalQueueName: default
       managementState: Removed
-    ogx:
+    # Trainer needs the JobSet Operator (not in the operator set); the MaaS
+    # flow doesn't use it. Flip to Managed + install JobSet if you want
+    # distributed training on this cluster.
+    trainer:
+      managementState: Removed
+    # v2 modelregistry became aiHub
+    aiHub:
       managementState: Managed
-    modelregistry:
-      managementState: Managed
-      registriesNamespace: rhoai-model-registries
+      instancesNamespace: rhoai-model-registries
     ray:
-      managementState: Managed
-    trainingoperator:
       managementState: Managed
     trustyai:
       managementState: Removed
     workbenches:
       managementState: Managed
-      workbenchNamespace: rhods-notebooks
+      workbenchesV2:
+        managementState: Removed
+    # GenAI Studio; also brings the LlamaStack pieces step 11 expects
+    ogx:
+      managementState: Managed

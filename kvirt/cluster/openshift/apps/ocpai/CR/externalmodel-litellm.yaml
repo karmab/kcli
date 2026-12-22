@@ -39,7 +39,7 @@ metadata:
 spec:
   owner:
     groups:
-      - name: system:cluster-admins
+      - name: cluster-admins
   modelRefs:
     - name: flash-2
       namespace: gemini

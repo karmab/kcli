@@ -2,7 +2,7 @@ apiVersion: maas.opendatahub.io/v1alpha1
 kind: MaaSModelRef
 metadata:
   name: qwen3-0-6b
-  namespace: qwen3-0-6b
+  namespace: my-first-model
 spec:
   modelRef:
     kind: LLMInferenceService
@@ -18,10 +18,10 @@ metadata:
 spec:
   owner:
     groups:
-      - name: system:cluster-admins
+      - name: cluster-admins
   modelRefs:
     - name: qwen3-0-6b
-      namespace: qwen3-0-6b
+      namespace: my-first-model
       tokenRateLimits:
         - limit: 1000000
           window: "24h"

@@ -44,7 +44,7 @@ metadata:
 spec:
   owner:
     groups:
-      - name: system:cluster-admins
+      - name: cluster-admins
   modelRefs:
     - name: qwen3-0-6b
       namespace: vai-models
@@ -63,4 +63,4 @@ spec:
       namespace: vai-models
   subjects:
     groups:
-      - name: system:cluster-admins
+      - name: cluster-admins
