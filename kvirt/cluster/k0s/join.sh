@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-{% if 'worker' in name and extra_worker_args %}
+{% set is_ctlplane = '%s-ctlplane' % cluster in name %}
+{% if '%s-worker' % cluster in name and extra_worker_args %}
 {% set extra_args = extra_worker_args %}
-{% elif 'ctlplane' in name and extra_ctlplane_args %}
+{% elif is_ctlplane and extra_ctlplane_args %}
 {% set extra_args = extra_ctlplane_args %}
 {% endif %}
 
 {% set join_target = first_ip %}
-{% if scale|default(False) and 'ctlplane-0' in name %}
+{% if scale|default(False) and '%s-ctlplane-0' % cluster in name %}
 {% set join_target = '{0}-ctlplane-1'.format(cluster)|kcli_info('ip', client) %}
 {% elif api_ip != None and not api_ip.startswith('api.') %}
 {% set join_target = api_ip %}
@@ -48,7 +49,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://get.k0s.sh | sh
 
 chmod 600 /root/token
 
-{% if 'ctlplane' in name %}
+{% if is_ctlplane %}
 NODE_IP=$(ip -o -4 addr show scope global | awk '!/secondary/ {split($4, a, "/"); print a[1]; exit}')
 if [ -z "${NODE_IP}" ]; then
   NODE_IP=$(hostname -I | awk '{print $1}')

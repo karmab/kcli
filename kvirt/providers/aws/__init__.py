@@ -314,7 +314,7 @@ class Kaws(object):
                         sg.authorize_ingress(GroupId=kube_sg_id, FromPort=6081, ToPort=6081, IpProtocol='udp',
                                              CidrIp="0.0.0.0/0")
                     SecurityGroupIds.append(kube_sg_id)
-                elif 'kubetype' in metadata and metadata['kubetype'] == "generic":
+                elif metadata.get('kubetype') in ["generic", "k0s"]:
                     kube = metadata['kube']
                     pprint(f"Adding vm to security group {kube}")
                     kube_sg_id = self.get_security_group_id(kube, vpc_id)
@@ -333,6 +333,11 @@ class Kaws(object):
                                              CidrIp="0.0.0.0/0")
                         sg.authorize_ingress(GroupId=kube_sg_id, FromPort=2380, ToPort=2380, IpProtocol='tcp',
                                              CidrIp="0.0.0.0/0")
+                        if metadata['kubetype'] == 'k0s':
+                            # vpc default sg no longer applies, so allow traffic between cluster nodes
+                            # (konnectivity 8132, join api 9443, kubelet, cni)
+                            self_rule = {'IpProtocol': '-1', 'UserIdGroupPairs': [{'GroupId': kube_sg_id}]}
+                            sg.authorize_ingress(GroupId=kube_sg_id, IpPermissions=[self_rule])
                     SecurityGroupIds.append(kube_sg_id)
                 networkinterface['Groups'] = SecurityGroupIds
             networkinterfaces.append(networkinterface)
@@ -2191,7 +2196,7 @@ class Kaws(object):
         sg_id = self.get_security_group_id(lb, vpc_id)
         instance_id = self.get_id(vm)
         Instances = [{"InstanceId": instance_id}]
-        sgs = self.get_security_groups(lb)
+        sgs = self.get_security_groups(vm)
         sg_names = [x['GroupName'] for x in sgs]
         if lb not in sg_names:
             sg_ids = [x['GroupId'] for x in sgs]

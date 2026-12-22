@@ -1,4 +1,5 @@
 import ast
+import importlib.util
 import io
 import os
 from pathlib import Path
@@ -538,6 +539,438 @@ class TestK0sKcliIntegration(unittest.TestCase):
         self.assertIn('/kubecreateform/k0s', (repo_root / 'kvirt/web/templates/navbar.html').read_text())
         self.assertIn('k0s', (repo_root / 'kvirt/web/swagger.yml').read_text())
         self.assertIn('"k0s"', (repo_root / 'kvirt/providers/gcp/__init__.py').read_text())
+
+
+def _mock_config(provider='kvm'):
+    cfg = MagicMock()
+    cfg.type = provider
+    cfg.client = 'local'
+    cfg.tunnel = False
+    cfg.tunnelhost = None
+    cfg.tunnelport = 22
+    cfg.tunneluser = 'root'
+    cfg.vmrules = []
+    cfg.vmrules_strict = False
+    cfg.k.info_network.return_value = {'type': 'routed', 'cidr': '192.168.122.0/24'}
+    cfg.k.info.return_value = {'ip': '192.168.122.10', 'status': 'up'}
+    cfg.plan.return_value = {'result': 'success', 'newvms': ['vm-1'], 'existingvms': []}
+    cfg.list_loadbalancers.return_value = []
+    return cfg
+
+
+def _write_params(tmpdir, cluster, params, tokens=True):
+    clusterdir = os.path.join(tmpdir, f'.kcli/clusters/{cluster}')
+    os.makedirs(os.path.join(clusterdir, 'auth'), exist_ok=True)
+    with open(os.path.join(clusterdir, 'kcli_parameters.yml'), 'w') as f:
+        yaml.safe_dump(params, f)
+    if tokens:
+        for role in ['controller', 'worker']:
+            with open(os.path.join(clusterdir, f'auth/{role}-token'), 'w') as f:
+                f.write(f'old-{role}-token\n')
+    return clusterdir
+
+
+class TestK0sVersion(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.chdir, str(K0S_DIR.parents[2]))
+
+    def test_normalize_version(self):
+        for value, expected in [('1.30.2+k0s.0', 'v1.30.2+k0s.0'), ('v1.30.2+k0s.0', 'v1.30.2+k0s.0'),
+                                (1.3, 'v1.3')]:
+            data = {'version': value}
+            self.assertEqual(k0s._normalize_version(data), expected)
+            self.assertEqual(data['version'], expected)
+        for value in [None, '']:
+            data = {'version': value}
+            self.assertFalse(k0s._normalize_version(data))
+            self.assertEqual(data['version'], value)
+        self.assertIsNone(k0s._normalize_version({}))
+
+    def test_create_persists_normalized_version_and_cloud_lb(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.makedirs(os.path.join(tmpdir, '.kcli'), exist_ok=True)
+            cfg = _mock_config()
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch.object(k0s, 'get_ssh_pub_key', return_value='ssh-rsa AAA'), \
+                 patch.object(k0s, 'which', return_value='/usr/bin/kubectl'), \
+                 patch.object(k0s, 'wait_for_nodes', return_value=True), \
+                 patch.object(k0s, 'call'):
+                res = k0s.create(cfg, str(K0S_DIR), 'vk0s', {'version': '1.30.2+k0s.0', 'workers': 1})
+                self.assertEqual(res['result'], 'success')
+            with open(os.path.join(tmpdir, '.kcli/clusters/vk0s/kcli_parameters.yml')) as f:
+                params = yaml.safe_load(f)
+            self.assertEqual(params['version'], 'v1.30.2+k0s.0')
+            self.assertFalse(params['cloud_lb'])
+
+    def test_scale_normalizes_stored_raw_version(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_params(tmpdir, 'vk0s', {'cluster': 'vk0s', 'kubetype': 'k0s', 'ctlplanes': 1, 'workers': 1,
+                                           'first_ip': '192.168.122.10', 'version': '1.30.2+k0s.0'})
+            cfg = _mock_config()
+            with patch.dict(os.environ, {'HOME': tmpdir}):
+                res = k0s.scale(cfg, str(K0S_DIR), 'vk0s', {'workers': 2})
+            self.assertEqual(res['result'], 'success')
+            passed = cfg.plan.call_args.kwargs['overrides']
+            self.assertEqual(passed['version'], 'v1.30.2+k0s.0')
+            join = _make_env().get_template('join.sh').render(
+                _base_vars(cluster='vk0s', name='vk0s-worker-1', scale=True, version=passed['version']))
+            self.assertIn('K0S_VERSION=v1.30.2+k0s.0 sh', join)
+
+
+class TestK0sJoinToken(unittest.TestCase):
+    def _mint(self, clusterdir, token_expiry):
+        cfg = _mock_config()
+        pipe = MagicMock()
+        pipe.read.return_value = 'fresh-worker-token\n'
+        with patch.object(k0s, '_ssh_credentials', return_value=('root', '192.168.122.10', None)), \
+             patch.object(k0s, 'ssh', return_value='ssh root@ctl k0s token create') as mock_ssh, \
+             patch('os.popen', return_value=pipe):
+            result = k0s._ensure_join_token(cfg, 'tk0s', 'workers', clusterdir, token_expiry=token_expiry)
+        self.assertTrue(result)
+        with open(os.path.join(clusterdir, 'auth/worker-token')) as f:
+            return f.read().strip(), mock_ssh
+
+    def test_non_expiring_token_is_reused(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clusterdir = _write_params(tmpdir, 'tk0s', {'cluster': 'tk0s'})
+            for expiry in ['0s', '0', None]:
+                token, mock_ssh = self._mint(clusterdir, expiry)
+                self.assertEqual(token, 'old-worker-token')
+                mock_ssh.assert_not_called()
+
+    def test_running_ctlplanes_are_preferred(self):
+        # cloud providers report raw states instead of up and down
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = _mock_config(provider='gcp')
+            cfg.k.info.side_effect = lambda name: {'status': 'TERMINATED' if name.endswith('-0') else 'RUNNING'}
+            pipe = MagicMock()
+            pipe.read.return_value = 'fresh-worker-token'
+            with patch.object(k0s, '_ssh_credentials', return_value=('root', '10.0.0.3', None)) as mock_creds, \
+                 patch.object(k0s, 'ssh', return_value='ssh') as mock_ssh, patch('os.popen', return_value=pipe):
+                self.assertTrue(k0s._ensure_join_token(cfg, 'tk0s', 'workers', tmpdir, ctlplanes=3, token_expiry=None))
+            mock_creds.assert_called_once_with(cfg.k, 'tk0s-ctlplane-1')
+            self.assertIn('--expiry=0s', mock_ssh.call_args.kwargs['cmd'])
+
+    def test_expiring_token_is_minted_again(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clusterdir = _write_params(tmpdir, 'tk0s', {'cluster': 'tk0s'})
+            token, mock_ssh = self._mint(clusterdir, '24h')
+            self.assertEqual(token, 'fresh-worker-token')
+            self.assertIn('--expiry=24h', mock_ssh.call_args.kwargs['cmd'])
+            self.assertIn('--role=worker', mock_ssh.call_args.kwargs['cmd'])
+
+
+class TestK0sCloudLb(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.chdir, str(K0S_DIR.parents[2]))
+
+    def test_scale_ctlplanes_on_cloud_without_lb_fails(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_params(tmpdir, 'gk0s', {'cluster': 'gk0s', 'kubetype': 'k0s', 'ctlplanes': 1, 'workers': 0,
+                                           'first_ip': '10.0.0.2', 'cloud_lb': False})
+            cfg = _mock_config(provider='gcp')
+            with patch.dict(os.environ, {'HOME': tmpdir}):
+                res = k0s.scale(cfg, str(K0S_DIR), 'gk0s', {'ctlplanes': 3})
+                self.assertEqual(res['result'], 'failure')
+                self.assertIn('cloud_lb', res['reason'])
+                cfg.plan.assert_not_called()
+
+                # legacy parameters without cloud_lb and no api loadbalancer also fail
+                _write_params(tmpdir, 'gk0s', {'cluster': 'gk0s', 'kubetype': 'k0s', 'ctlplanes': 1,
+                                               'workers': 0, 'first_ip': '10.0.0.2'})
+                res = k0s.scale(cfg, str(K0S_DIR), 'gk0s', {'ctlplanes': 3})
+                self.assertEqual(res['result'], 'failure')
+                cfg.plan.assert_not_called()
+
+                # workers only scaling on a single ctlplane cloud cluster is still allowed
+                res = k0s.scale(cfg, str(K0S_DIR), 'gk0s', {'ctlplanes': 1, 'workers': 2})
+                self.assertEqual(res['result'], 'success')
+
+    def test_scale_finds_lb_when_cloud_lb_is_not_stored(self):
+        # azure keeps the dots in the loadbalancer name
+        for provider, lb in [('gcp', 'api-gk0s'), ('azure', 'api.gk0s')]:
+            for params in [{'ctlplanes': 3, 'workers': 2}, {'workers': 2}]:
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    _write_params(tmpdir, 'gk0s', {'cluster': 'gk0s', 'kubetype': 'k0s', 'first_ip': '10.0.0.2'})
+                    cfg = _mock_config(provider=provider)
+                    cfg.list_loadbalancers.return_value = [[lb, '34.1.2.3']]
+                    with patch.dict(os.environ, {'HOME': tmpdir}), \
+                         patch.object(k0s, '_ensure_join_token', return_value=True):
+                        res = k0s.scale(cfg, str(K0S_DIR), 'gk0s', params)
+                    os.chdir(str(K0S_DIR.parents[2]))
+                    self.assertEqual(res['result'], 'success')
+                    self.assertTrue(cfg.plan.call_args.kwargs['overrides']['cloud_lb'])
+
+    def test_create_resolves_lb_hostname_for_client(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.makedirs(os.path.join(tmpdir, '.kcli'), exist_ok=True)
+            cfg = _mock_config(provider='aws')
+            cfg.list_loadbalancers.return_value = [['api-ak0s', 'api-ak0s-1.us-east-1.elb.amazonaws.com']]
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch.object(k0s, 'get_ssh_pub_key', return_value='ssh-rsa AAA'), \
+                 patch.object(k0s, 'which', return_value='/usr/bin/kubectl'), \
+                 patch.object(k0s, 'gethostbyname', return_value='54.1.2.3') as mock_resolve, \
+                 patch.object(k0s, 'update_etc_hosts') as mock_hosts, \
+                 patch.object(k0s, 'deploy_cloud_storage'), \
+                 patch.object(k0s, '_wait_for_controllers', return_value=True), \
+                 patch.object(k0s, 'wait_for_nodes', return_value=True), \
+                 patch.object(k0s, 'call'):
+                res = k0s.create(cfg, str(K0S_DIR), 'ak0s', {'ctlplanes': 3, 'workers': 2})
+            self.assertEqual(res['result'], 'success')
+            mock_resolve.assert_called_once_with('api-ak0s-1.us-east-1.elb.amazonaws.com')
+            mock_hosts.assert_called_once_with('ak0s', 'karmalabs.corp', '54.1.2.3')
+
+    def test_scale_ctlplanes_on_cloud_with_lb(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_params(tmpdir, 'gk0s', {'cluster': 'gk0s', 'kubetype': 'k0s', 'ctlplanes': 3, 'workers': 0,
+                                           'first_ip': '10.0.0.2', 'cloud_lb': True, 'api_ip': 'api.gk0s.x.com'})
+            cfg = _mock_config(provider='gcp')
+            cfg.list_loadbalancers.return_value = [['api-gk0s', '34.1.2.3']]
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch.object(k0s, '_ensure_join_token', return_value=True):
+                res = k0s.scale(cfg, str(K0S_DIR), 'gk0s', {'ctlplanes': 5})
+            self.assertEqual(res['result'], 'success')
+            passed = cfg.plan.call_args.kwargs['overrides']
+            self.assertTrue(passed['cloud_lb'])
+            rendered = _make_env().get_template('ctlplanes.yml').render(
+                _base_vars(cluster='gk0s', config_type='gcp', scale=True, ctlplanes=5, cloud_lb=True,
+                           api_ip='api.gk0s.x.com', keys=[]))
+            self.assertIn('loadbalancer: api.gk0s', rendered)
+
+    def test_create_rejects_ipv6_api_ip(self):
+        cfg = _mock_config()
+        cfg.k.info_network.return_value = {'type': 'routed', 'cidr': 'fd00::/64'}
+        with patch.object(k0s, 'get_ssh_pub_key', return_value='ssh-rsa AAA'), \
+             patch.object(k0s, 'get_new_vip', return_value='fd00::5'):
+            res = k0s.create(cfg, str(K0S_DIR), 'v6k0s', {'ctlplanes': 3})
+        self.assertEqual(res['result'], 'failure')
+        self.assertIn('IPv6', res['reason'])
+        cfg.plan.assert_not_called()
+
+
+class TestK0sUpdateKube(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.chdir, str(K0S_DIR.parents[2]))
+        # never reach a real kubectl when update_kube reconciles nodes
+        for target in ['kvirt.config.which', 'kvirt.config.call', 'os.popen']:
+            patcher = patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _kconfig(self, provider='kvm'):
+        cfg = Kconfig.__new__(Kconfig)
+        cfg.type = provider
+        cfg.client = 'local'
+        cfg.k = MagicMock()
+        cfg.k.list.return_value = []
+        cfg.list_loadbalancers = MagicMock(return_value=[])
+
+        def plan(plan, inputfile=None, overrides={}, update=False):
+            if inputfile.endswith('ctlplanes.yml'):
+                return {'newvms': [], 'existingvms': ['uk0s-ctlplane-0']}
+            return {'newvms': ['uk0s-worker-1'], 'existingvms': ['uk0s-worker-0']}
+        cfg.plan = MagicMock(side_effect=plan)
+        return cfg
+
+    def test_update_kube_ensures_tokens_for_new_nodes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clusterdir = _write_params(tmpdir, 'uk0s', {'cluster': 'uk0s', 'kubetype': 'k0s', 'plan': 'uk0s',
+                                                        'ctlplanes': 1, 'workers': 0, 'token_expiry': '12h'},
+                                       tokens=False)
+            cfg = self._kconfig()
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch.object(k0s, '_ensure_join_token', return_value=True) as mock_token:
+                cfg.update_kube('uk0s', 'k0s', overrides={'workers': 2, 'version': '1.30.2+k0s.0'})
+            mock_token.assert_called_once_with(cfg, 'uk0s', 'workers', clusterdir, ctlplanes=1,
+                                               token_expiry='12h')
+            self.assertEqual(cfg.plan.call_args.kwargs['overrides']['version'], 'v1.30.2+k0s.0')
+            with open(os.path.join(clusterdir, 'kcli_parameters.yml')) as f:
+                self.assertEqual(yaml.safe_load(f)['version'], 'v1.30.2+k0s.0')
+
+    def test_update_kube_uses_stored_cluster_name(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_params(tmpdir, 'myplan', {'cluster': 'uk0s', 'kubetype': 'k0s', 'plan': 'myplan',
+                                             'ctlplanes': 1, 'workers': 0})
+            cfg = self._kconfig()
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch.object(k0s, '_ensure_join_token', return_value=True) as mock_token:
+                cfg.update_kube('myplan', 'k0s', overrides={'workers': 2})
+            self.assertEqual(mock_token.call_args.args[1], 'uk0s')
+
+    def test_update_kube_fails_without_token(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_params(tmpdir, 'uk0s', {'cluster': 'uk0s', 'kubetype': 'k0s', 'plan': 'uk0s',
+                                           'ctlplanes': 1, 'workers': 0}, tokens=False)
+            cfg = self._kconfig()
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch.object(k0s, '_ensure_join_token', return_value=False), \
+                 patch('kvirt.config.error') as mock_error:
+                with self.assertRaises(SystemExit):
+                    cfg.update_kube('uk0s', 'k0s', overrides={'workers': 2})
+            self.assertIn('join token', mock_error.call_args.args[0])
+            cfg.plan.assert_not_called()
+
+    def test_update_kube_legacy_cloud_ha_params(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_params(tmpdir, 'uk0s', {'cluster': 'uk0s', 'kubetype': 'k0s', 'plan': 'uk0s', 'ctlplanes': 3,
+                                           'workers': 1})
+            cfg = self._kconfig(provider='gcp')
+            cfg.list_loadbalancers.return_value = [['api-uk0s', '34.1.2.3']]
+            cfg.plan.side_effect = None
+            cfg.plan.return_value = {'newvms': [], 'existingvms': ['uk0s-ctlplane-0', 'uk0s-ctlplane-1',
+                                                                   'uk0s-ctlplane-2', 'uk0s-worker-0',
+                                                                   'uk0s-worker-1']}
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch.object(k0s, '_ensure_join_token', return_value=True):
+                cfg.update_kube('uk0s', 'k0s', overrides={'ctlplanes': 3, 'workers': 2})
+            passed = cfg.plan.call_args.kwargs['overrides']
+            self.assertTrue(passed['cloud_lb'])
+
+    def test_update_kube_ctlplanes_on_cloud_without_lb_fails(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            params = {'cluster': 'uk0s', 'kubetype': 'k0s', 'plan': 'uk0s', 'ctlplanes': 1, 'workers': 0,
+                      'cloud_lb': False}
+            clusterdir = _write_params(tmpdir, 'uk0s', params)
+            cfg = self._kconfig(provider='gcp')
+            with patch.dict(os.environ, {'HOME': tmpdir}), \
+                 patch('kvirt.config.error') as mock_error:
+                with self.assertRaises(SystemExit):
+                    cfg.update_kube('uk0s', 'k0s', overrides={'ctlplanes': 3})
+            self.assertIn('cloud_lb', mock_error.call_args.args[0])
+            cfg.plan.assert_not_called()
+            with open(os.path.join(clusterdir, 'kcli_parameters.yml')) as f:
+                self.assertEqual(yaml.safe_load(f)['ctlplanes'], 1)
+
+
+class TestK0sJoinRoles(unittest.TestCase):
+    def setUp(self):
+        self.env = _make_env()
+
+    def _render(self, **overrides):
+        script = self.env.get_template('join.sh').render(**_base_vars(**overrides))
+        result = subprocess.run(['bash', '-n'], input=script, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return script
+
+    def _cloud_vars(self, **overrides):
+        data = {'config_type': 'aws', 'cluster': 'myk0s', 'ctlplanes': 3, 'workers': 2, 'cloud_lb': True,
+                'api_ip': 'api.myk0s.karmalabs.corp'}
+        data.update(overrides)
+        return data
+
+    def test_worker_role_with_ctlplane_in_cluster_name(self):
+        script = self._render(cluster='ctlplane-lab', name='ctlplane-lab-worker-0', ctlplanes=1, workers=1,
+                              api_ip=None, extra_ctlplane_args=['--debug'])
+        self.assertIn('k0s install worker --token-file /root/token\n', script)
+        self.assertNotIn('k0s install controller', script)
+        self.assertNotIn('/etc/k0s/k0s.yaml', script)
+        self.assertNotIn('--debug', script)
+
+    def test_ctlplane_role_with_worker_in_cluster_name(self):
+        script = self._render(cluster='worker-pool', name='worker-pool-ctlplane-1', ctlplanes=3, workers=2,
+                              api_ip='192.168.122.250', extra_worker_args=['--labels=foo=bar'],
+                              extra_ctlplane_args=['--debug'])
+        self.assertIn('k0s install controller -c /etc/k0s/k0s.yaml --token-file /root/token --debug', script)
+        self.assertNotIn('k0s install worker', script)
+        self.assertNotIn('--labels=foo=bar', script)
+
+    def test_ctlplane_0_check_uses_cluster_prefix(self):
+        script = self._render(cluster='ctlplane-0x', name='ctlplane-0x-worker-0', scale=True, ctlplanes=3,
+                              workers=1, api_ip=None)
+        self.assertIn('echo "192.168.122.10 api.ctlplane-0x.karmalabs.corp" >> /etc/hosts', script)
+        self.assertNotIn('192.168.122.11', script)
+
+    def test_cloud_without_lb_keeps_pinning_first_ip(self):
+        script = self._render(**self._cloud_vars(name='myk0s-worker-0', ctlplanes=1, cloud_lb=False, api_ip=None))
+        self.assertIn('echo "192.168.122.10 api.myk0s.karmalabs.corp" >> /etc/hosts', script)
+
+
+class TestK0sBootstrapCloudApiInternal(unittest.TestCase):
+    def _render(self, api_ip):
+        ctx = _base_vars(config_type='aws', ctlplanes=3, workers=0, cloud_lb=True, cloud_api_internal=True,
+                         api_ip=api_ip)
+        script = _make_env().get_template('bootstrap.sh').render(**ctx)
+        result = subprocess.run(['bash', '-n'], input=script, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return script
+
+    def test_hosts_entry_for_api_hostname(self):
+        script = self._render('api.myk0s.karmalabs.corp')
+        self.assertIn('API_IP=api.myk0s.karmalabs.corp', script)
+        self.assertEqual(script.count('echo "${NODE_IP} api.myk0s.karmalabs.corp" >> /etc/hosts'), 1)
+
+    def test_no_hosts_entry_for_explicit_ip(self):
+        script = self._render('10.0.0.100')
+        self.assertIn('API_IP=10.0.0.100', script)
+        self.assertNotIn('/etc/hosts', script)
+
+
+@unittest.skipUnless(importlib.util.find_spec('boto3'), 'boto3 not installed')
+class TestK0sAwsSecurityGroup(unittest.TestCase):
+    class _Stop(Exception):
+        pass
+
+    def _aws_create(self, kubetype):
+        from kvirt.providers.aws import Kaws
+        k = Kaws.__new__(Kaws)
+        k.keypair = 'mykey'
+        k.access_key_id = 'xxx'
+        k.zone = None
+        k.region = 'us-east-1'
+        k.exists = MagicMock(return_value=False)
+        k.get_security_group_id = MagicMock(return_value=None)
+        subnet = {'id': 'subnet-1', 'cidr': '10.0.0.0/24', 'private': False}
+        k.list_subnets = MagicMock(return_value={'sub': subnet})
+        conn = MagicMock()
+        conn.describe_images.return_value = {'Images': [{'ImageId': 'ami-1', 'Name': 'ami-1',
+                                                         'RootDeviceName': '/dev/sda1',
+                                                         'BlockDeviceMappings': [{'Ebs': {'VolumeSize': 10}}]}]}
+        conn.describe_key_pairs.return_value = {'KeyPairs': [{'KeyName': 'mykey'}]}
+        conn.describe_vpcs.return_value = {'Vpcs': [{'VpcId': 'vpc-1', 'IsDefault': True}]}
+        conn.describe_subnets.return_value = {'Subnets': [{'SubnetId': 'subnet-1', 'VpcId': 'vpc-1',
+                                                           'DefaultForAz': True, 'AvailabilityZone': 'us-east-1a',
+                                                           'Tags': []}]}
+        conn.run_instances.side_effect = self._Stop
+        k.conn = conn
+        sg = MagicMock()
+        sg.id = 'sg-kube'
+        k.resource = MagicMock()
+        k.resource.create_security_group.return_value = sg
+        metadata = {'kube': 'myk0s', 'kubetype': kubetype, 'plan': 'myk0s'}
+        try:
+            k.create('myk0s-ctlplane-0', image='ami-1', flavor='t2.medium', cloudinit=False, metadata=metadata)
+        except self._Stop:
+            pass
+        return k, sg
+
+    def test_k0s_gets_kube_sg_with_self_rule(self):
+        k, sg = self._aws_create('k0s')
+        k.resource.create_security_group.assert_called_once_with(GroupName='myk0s', Description='myk0s',
+                                                                 VpcId='vpc-1')
+        ports = [c.kwargs.get('FromPort') for c in sg.authorize_ingress.call_args_list]
+        self.assertIn(6443, ports)
+        self_rule = {'IpProtocol': '-1', 'UserIdGroupPairs': [{'GroupId': 'sg-kube'}]}
+        sg.authorize_ingress.assert_any_call(GroupId='sg-kube', IpPermissions=[self_rule])
+        groups = k.conn.run_instances.call_args.kwargs['NetworkInterfaces'][0]['Groups']
+        self.assertEqual(groups, ['sg-kube'])
+
+    def test_ctlplane_added_to_lb_keeps_its_security_groups(self):
+        from kvirt.providers.aws import Kaws
+        k = Kaws.__new__(Kaws)
+        k.conn, k.elb = MagicMock(), MagicMock()
+        k.get_security_group_id = MagicMock(return_value='sg-lb')
+        k.get_id = MagicMock(return_value='i-1')
+        k.get_nic_id = MagicMock(return_value='eni-1')
+        groups = {'myk0s-ctlplane-3': [{'GroupName': 'myk0s', 'GroupId': 'sg-kube'}]}
+        k.get_security_groups = MagicMock(side_effect=lambda name: groups.get(name, []))
+        k.add_vm_to_loadbalancer('myk0s-ctlplane-3', 'api.myk0s', 'vpc-1')
+        k.conn.modify_network_interface_attribute.assert_called_once_with(NetworkInterfaceId='eni-1',
+                                                                          Groups=['sg-kube', 'sg-lb'])
+
+    def test_generic_has_no_self_rule(self):
+        k, sg = self._aws_create('generic')
+        k.resource.create_security_group.assert_called_once()
+        self.assertFalse([c for c in sg.authorize_ingress.call_args_list if 'IpPermissions' in c.kwargs])
 
 
 if __name__ == '__main__':

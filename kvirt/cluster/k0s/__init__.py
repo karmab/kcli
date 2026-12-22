@@ -8,6 +8,7 @@ import os
 from random import choice
 import re
 from shutil import which
+from socket import gethostbyname
 from string import ascii_letters, digits
 from subprocess import call
 from tempfile import NamedTemporaryFile
@@ -18,11 +19,42 @@ cloud_providers = ['aws', 'azure', 'gcp', 'ibm', 'hcloud']
 valid_sdns = ['kuberouter', 'calico', 'cilium', 'custom', 'none']
 
 
+def _normalize_version(data):
+    version = data.get('version')
+    if version:
+        version = str(version)
+        if not version.startswith('v'):
+            version = f'v{version}'
+        data['version'] = version
+    return version
+
+
+def _get_cloud_lb(config, cluster):
+    # azure keeps the dots in the loadbalancer name
+    for lbentry in config.list_loadbalancers():
+        if lbentry[0].replace('.', '-') == f'api-{cluster}'.replace('.', '-'):
+            return lbentry[1]
+    return None
+
+
+def _set_cloud_lb(config, cluster, data):
+    if config.type not in cloud_providers:
+        data['cloud_lb'] = data.get('cloud_lb', False)
+        return True
+    cloud_lb = data.get('cloud_lb')
+    ctlplanes = data.get('ctlplanes', 1)
+    lb = _get_cloud_lb(config, cluster) if cloud_lb is None or ctlplanes > 1 else None
+    data['cloud_lb'] = lb is not None if cloud_lb is None else cloud_lb
+    return ctlplanes == 1 or (data['cloud_lb'] and lb is not None)
+
+
 def _ensure_join_token(config, cluster, role, clusterdir, ctlplanes=1, token_expiry='0s'):
+    token_expiry = str(token_expiry or '0s')
     token_role = 'controller' if role == 'ctlplanes' else 'worker'
     authdir = f"{clusterdir}/auth"
     token_path = f"{authdir}/{token_role}-token"
-    if os.path.exists(token_path) and os.path.getsize(token_path) > 0:
+    expiring_token = token_expiry not in ['0s', '0']
+    if not expiring_token and os.path.exists(token_path) and os.path.getsize(token_path) > 0:
         return True
     os.makedirs(authdir, exist_ok=True)
     candidates = []
@@ -32,7 +64,7 @@ def _ensure_join_token(config, cluster, role, clusterdir, ctlplanes=1, token_exp
         info = config.k.info(candidate)
         if not info:
             continue
-        if info.get('status') == 'up':
+        if str(info.get('status')).lower() in ['up', 'running']:
             candidates.append(candidate)
         elif info.get('status') != 'down':
             fallbacks.append(candidate)
@@ -105,12 +137,15 @@ def scale(config, plandir, cluster, overrides):
             data.update(installparam)
             plan = installparam.get('plan', plan)
     data.update(overrides)
+    _normalize_version(data)
     if 'first_ip' not in data or data['first_ip'] is None:
         first_info = config.k.info(f'{cluster}-ctlplane-0') or config.k.info(f'{cluster}-ctlplane-1') or {}
         data['first_ip'] = first_info.get('private_ip') or first_info.get('ip')
     data['scale'] = True
-    cloud_lb = data.get('cloud_lb', provider in cloud_providers and data['ctlplanes'] > 1)
-    data['cloud_lb'] = cloud_lb
+    if not _set_cloud_lb(config, cluster, data):
+        msg = "Scaling ctlplanes on cloud providers requires a cluster created with cloud_lb"
+        return {'result': 'failure', 'reason': msg}
+    cloud_lb = data['cloud_lb']
     if os.path.exists(clusterdir):
         with open(f"{clusterdir}/kcli_parameters.yml", 'w') as paramfile:
             safe_dump(data, paramfile)
@@ -171,12 +206,7 @@ def create(config, plandir, cluster, overrides):
         msg = f"Invalid sdn, Choose between {','.join(valid_sdns)}"
         return {'result': 'failure', 'reason': msg}
     data['sdn'] = sdn
-    version = data.get('version')
-    if version:
-        version = str(version)
-        if not version.startswith('v'):
-            version = f'v{version}'
-        data['version'] = version
+    version = _normalize_version(data)
     data['cluster'] = cluster
     plan = data.get('plan') or cluster
     data['kube'] = cluster
@@ -233,6 +263,9 @@ def create(config, plandir, cluster, overrides):
             else:
                 msg = "You need to define api_ip in your parameters file"
                 return {'result': 'failure', 'reason': msg}
+        if ':' in str(api_ip):
+            msg = "IPv6 api_ip is not supported for k0s"
+            return {'result': 'failure', 'reason': msg}
         if provider not in cloud_providers:
             if data.get('virtual_router_id') is None:
                 data['virtual_router_id'] = hash(cluster) % 254 + 1
@@ -283,6 +316,9 @@ def create(config, plandir, cluster, overrides):
             installparam['enable_worker'] = data.get('enable_worker', False)
             installparam['no_taints'] = data.get('no_taints', False)
             installparam['token_expiry'] = data.get('token_expiry', '0s')
+            installparam['cloud_lb'] = cloud_lb
+            if version:
+                installparam['version'] = version
             safe_dump(installparam, p, default_flow_style=False, encoding='utf-8', allow_unicode=True)
     if ctlplanes > 1:
         pprint("Deploying extra ctlplanes")
@@ -321,11 +357,9 @@ def create(config, plandir, cluster, overrides):
         if cloud_dns:
             wait_cloud_dns(cluster, domain)
         else:
-            for lbentry in config.list_loadbalancers():
-                if lbentry[0] == f'api-{cluster}':
-                    lb_ip = lbentry[1]
-                    update_etc_hosts(cluster, domain, lb_ip)
-                    break
+            lb = _get_cloud_lb(config, cluster)
+            if lb is not None:
+                update_etc_hosts(cluster, domain, gethostbyname(lb))
     os.environ['KUBECONFIG'] = f"{clusterdir}/auth/kubeconfig"
     controller_as_worker = data.get('enable_worker', False) or workers == 0
     if ctlplanes > 1 and not controller_as_worker:

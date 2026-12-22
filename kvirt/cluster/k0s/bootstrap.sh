@@ -27,6 +27,9 @@ fi
 
 {% if cloud_api_internal|default(False) and ctlplanes|int > 1 %}
 API_IP={{ api_ip }}
+{% if api_ip != None and api_ip.startswith('api.') %}
+echo "${NODE_IP} {{ api_ip }}" >> /etc/hosts
+{% endif %}
 {% elif config_type in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] %}
 {% if cloud_lb|default(False) %}
 API_IP={{ "api.%s.%s" % (cluster, domain) }}
