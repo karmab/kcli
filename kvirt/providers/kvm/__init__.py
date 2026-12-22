@@ -3031,6 +3031,16 @@ class Kvirt(object):
             vm.setAutostart(0)
         return {'result': 'success'}
 
+    def update_state(self, name):
+        conn = self.conn
+        try:
+            vm = conn.lookupByName(name)
+        except:
+            error(f"VM {name} not found")
+            return {'result': 'failure', 'reason': f"VM {name} not found"}
+        vm.setAutostart(0)
+        return {'result': 'success'}
+
     def create_disk(self, name, size, pool=None, thin=True, image=None):
         conn = self.conn
         diskformat = 'qcow2'

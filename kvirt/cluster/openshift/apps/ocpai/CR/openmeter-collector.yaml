@@ -1,0 +1,225 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openmeter-collector-script
+  namespace: openshift-monitoring
+data:
+  collector.py: |
+    import json
+    import os
+    import ssl
+    import time
+    import urllib.request
+    import uuid
+    from datetime import datetime, timezone
+
+    OPENMETER_URL = os.environ["OPENMETER_URL"]
+    OPENMETER_KEY = os.environ["OPENMETER_KEY"]
+    SCRAPE_INTERVAL = int(os.environ.get("SCRAPE_INTERVAL", "30"))
+    CLUSTER_NAME = os.environ.get("CLUSTER_NAME", "vai-cluster")
+    SUBSCRIPTION = os.environ.get("SUBSCRIPTION", "vai-inference")
+    THANOS_URL = os.environ.get("THANOS_URL", "https://thanos-querier.openshift-monitoring.svc:9091")
+
+    K8S_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    K8S_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+
+    prev = {}
+
+    def get_token():
+        with open(K8S_TOKEN_PATH) as f:
+            return f.read().strip()
+
+    def query_thanos(promql):
+        token = get_token()
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        url = f"{THANOS_URL}/api/v1/query?query={urllib.request.quote(promql)}"
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
+                data = json.loads(resp.read())
+            return data.get("data", {}).get("result", [])
+        except Exception as e:
+            print(f"  Thanos query failed: {e}")
+            return []
+
+    def send_event(event_type, value, labels):
+        if value <= 0:
+            return
+        data = {
+            "cluster": CLUSTER_NAME,
+            "value": str(int(value)),
+        }
+        data.update(labels)
+        event = {
+            "specversion": "1.0",
+            "type": event_type,
+            "id": str(uuid.uuid4()),
+            "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            "source": CLUSTER_NAME,
+            "subject": labels.get("subscription", labels.get("model", CLUSTER_NAME)),
+            "data": data,
+        }
+        body = json.dumps(event).encode()
+        req = urllib.request.Request(
+            OPENMETER_URL,
+            data=body,
+            headers={
+                "Content-Type": "application/cloudevents+json",
+                "Authorization": f"Bearer {OPENMETER_KEY}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                status = resp.status
+        except Exception as e:
+            status = str(e)
+        print(f"  Sent {event_type} {int(value)} -> {status}")
+
+    def collect_token_consumption():
+        global prev
+        results = query_thanos('sum by (model_name, namespace) (kserve_vllm:prompt_tokens_total + kserve_vllm:generation_tokens_total)')
+        for r in results:
+            model = r["metric"].get("model_name", "unknown")
+            ns = r["metric"].get("namespace", "unknown")
+            key = f"tokens_{model}_{ns}"
+            current = float(r["value"][1])
+            delta = current - prev.get(key, current)
+            prev[key] = current
+            if delta > 0:
+                send_event("token_consumption", delta, {
+                    "model": model,
+                    "namespace": ns,
+                    "subscription": SUBSCRIPTION,
+                })
+
+    def collect_authorized_hits():
+        global prev
+        results = query_thanos('authorized_hits')
+        for r in results:
+            m = r["metric"]
+            subscription = m.get("subscription", "unknown")
+            model = m.get("model", "unknown")
+            ns = m.get("limitador_namespace", "unknown").split("/")[0] if "/" in m.get("limitador_namespace", "") else m.get("limitador_namespace", "unknown")
+            key = f"auth_{subscription}_{model}"
+            current = float(r["value"][1])
+            delta = current - prev.get(key, current)
+            prev[key] = current
+            if delta > 0:
+                send_event("token_consumption", delta, {
+                    "model": model,
+                    "namespace": ns,
+                    "subscription": subscription,
+                    "type": "authorized_request",
+                })
+
+    def collect_rate_limited():
+        global prev
+        results = query_thanos('sum(kuadrant_denied)')
+        for r in results:
+            key = "rate_limited"
+            current = float(r["value"][1])
+            delta = current - prev.get(key, current)
+            prev[key] = current
+            if delta > 0:
+                send_event("rate_limited_requests", delta, {
+                    "namespace": "gateway",
+                    "subscription": "all",
+                })
+
+    def run():
+        print(f"OpenMeter Thanos collector starting (interval={SCRAPE_INTERVAL}s, cluster={CLUSTER_NAME})")
+        while True:
+            try:
+                ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+                print(f"[{ts}] Querying Thanos...")
+                collect_token_consumption()
+                collect_authorized_hits()
+                collect_rate_limited()
+            except Exception as e:
+                print(f"Error: {e}")
+            time.sleep(SCRAPE_INTERVAL)
+
+    if __name__ == "__main__":
+        run()
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openmeter-credentials
+  namespace: openshift-monitoring
+type: Opaque
+stringData:
+  api-key: kpat_OAXWxKdZQ4AvH3OrtojefBzTpBQxv3FNaelwnY8nmWZQPNS9g
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openmeter-collector
+  namespace: openshift-monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openmeter-collector
+  template:
+    metadata:
+      labels:
+        app: openmeter-collector
+    spec:
+      serviceAccountName: openmeter-collector
+      containers:
+        - name: collector
+          image: registry.access.redhat.com/ubi9/python-311:latest
+          command: ["python3", "/opt/collector/collector.py"]
+          env:
+            - name: OPENMETER_URL
+              value: "https://eu.api.konghq.com/v3/openmeter/events"
+            - name: OPENMETER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: openmeter-credentials
+                  key: api-key
+            - name: SCRAPE_INTERVAL
+              value: "30"
+            - name: CLUSTER_NAME
+              value: "vai-cluster"
+            - name: SUBSCRIPTION
+              value: "vai-inference"
+            - name: THANOS_URL
+              value: "https://thanos-querier.openshift-monitoring.svc:9091"
+          volumeMounts:
+            - name: script
+              mountPath: /opt/collector
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: script
+          configMap:
+            name: openmeter-collector-script
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openmeter-collector
+  namespace: openshift-monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openmeter-collector-thanos
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-monitoring-view
+subjects:
+  - kind: ServiceAccount
+    name: openmeter-collector
+    namespace: openshift-monitoring

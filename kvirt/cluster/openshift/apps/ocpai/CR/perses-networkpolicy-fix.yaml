@@ -1,0 +1,26 @@
+# COO 1.4.0 bug workaround: the managed NetworkPolicy `perses-operator-access`
+# only allows ingress from namespace `openshift-cluster-observability-operator`,
+# but COO installs perses-operator in `openshift-operators`.
+# Patching the managed policy gets reverted -- this adds a second policy instead.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: perses-operator-access-fix
+  namespace: redhat-ods-monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: perses-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-operators
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: perses-operator
+      ports:
+        - port: 8080
+          protocol: TCP

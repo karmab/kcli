@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ogx-server-config
+  namespace: qwen3-0-6b
+  labels:
+    ogx.io/watch: "true"
+    opendatahub.io/dashboard: "true"
+data:
+  config.yaml: |
+    version: "2"
+    distro_name: rh
+    apis:
+    - inference
+    - responses
+    - tool_runtime
+    - vector_io
+    - files
+    providers:
+      inference:
+      - provider_id: sentence-transformers
+        provider_type: inline::sentence-transformers
+        config: {}
+      - provider_id: vllm-inference-1
+        provider_type: remote::vllm
+        config:
+          api_token: fake
+          base_url: https://qwen3-0-6b-kserve-workload-svc.qwen3-0-6b.svc.cluster.local:8000/v1
+          max_tokens: 2048
+          tls_verify: false
+      vector_io:
+      - provider_id: milvus
+        provider_type: inline::milvus
+        config:
+          db_path: /.ogx/milvus.db
+          persistence:
+            backend: kv_default
+            namespace: vector_io::milvus
+      responses:
+      - provider_id: builtin
+        provider_type: inline::builtin
+        config:
+          persistence:
+            agent_state:
+              backend: kv_default
+              namespace: agents
+            responses:
+              backend: sql_default
+              table_name: responses
+      files:
+      - provider_id: meta-reference-files
+        provider_type: inline::localfs
+        config:
+          metadata_store:
+            backend: sql_default
+            table_name: files_metadata
+          storage_dir: /.ogx/files
+      tool_runtime:
+      - provider_id: model-context-protocol
+        provider_type: remote::model-context-protocol
+        config: {}
+    metadata_store:
+      type: sqlite
+      db_path: /.ogx/inference_store.db
+    storage:
+      backends:
+        kv_default:
+          db_path: /.ogx/kvstore.db
+          type: kv_sqlite
+        sql_default:
+          db_path: /.ogx/sql_store.db
+          type: sql_sqlite
+    vector_stores:
+      default_provider_id: milvus
+      default_embedding_model:
+        provider_id: sentence-transformers
+        model_id: ibm-granite/granite-embedding-125m-english
+    registered_resources:
+      models:
+      - provider_id: sentence-transformers
+        model_id: sentence-transformers/ibm-granite/granite-embedding-125m-english
+        provider_model_id: ibm-granite/granite-embedding-125m-english
+        model_type: embedding
+        metadata:
+          embedding_dimension: 768
+      - provider_id: vllm-inference-1
+        model_id: Qwen/Qwen3-0.6B
+        model_type: llm
+        metadata: {}
+    server:
+      port: 8321

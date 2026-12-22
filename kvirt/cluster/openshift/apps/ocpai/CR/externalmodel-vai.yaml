@@ -1,0 +1,66 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vai-models
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vai-api-key
+  namespace: vai-models
+type: Opaque
+stringData:
+  api-key: sk-oai-1DI4HB5Vn6dWXGITG_EzVak5Yk994NO80SZCDVf3lG3mR7E9GnC2XE5kY2zr
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: ExternalModel
+metadata:
+  name: qwen3-0-6b
+  namespace: vai-models
+spec:
+  provider: openai
+  endpoint: maas.apps.vai.karmab-azure.sysdeseng.com
+  targetModel: Qwen/Qwen3-0.6B
+  credentialRef:
+    name: vai-api-key
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: qwen3-0-6b
+  namespace: vai-models
+spec:
+  modelRef:
+    kind: ExternalModel
+    name: qwen3-0-6b
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: vai-subscription
+  namespace: models-as-a-service
+  annotations:
+    openshift.io/display-name: vai-subscription
+spec:
+  owner:
+    groups:
+      - name: system:cluster-admins
+  modelRefs:
+    - name: qwen3-0-6b
+      namespace: vai-models
+      tokenRateLimits:
+        - limit: 1000000
+          window: "24h"
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata:
+  name: vai-auth-policy
+  namespace: models-as-a-service
+spec:
+  modelRefs:
+    - name: qwen3-0-6b
+      namespace: vai-models
+  subjects:
+    groups:
+      - name: system:cluster-admins

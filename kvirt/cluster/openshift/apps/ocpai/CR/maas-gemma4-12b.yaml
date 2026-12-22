@@ -1,0 +1,40 @@
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: gemma4-12b
+  namespace: gemma4-12b
+spec:
+  modelRef:
+    kind: LLMInferenceService
+    name: gemma4-12b
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: gemma4-12b-subscription
+  namespace: models-as-a-service
+  annotations:
+    openshift.io/display-name: gemma4-12b-subscription
+spec:
+  owner:
+    groups:
+      - name: system:cluster-admins
+  modelRefs:
+    - name: gemma4-12b
+      namespace: gemma4-12b
+      tokenRateLimits:
+        - limit: 1000000
+          window: "24h"
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata:
+  name: gemma4-12b-auth-policy
+  namespace: models-as-a-service
+spec:
+  modelRefs:
+    - name: gemma4-12b
+      namespace: gemma4-12b
+  subjects:
+    groups:
+      - name: system:cluster-admins

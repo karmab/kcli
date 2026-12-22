@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: qwen3-8b
+---
+apiVersion: serving.kserve.io/v1alpha1
+kind: LLMInferenceService
+metadata:
+  name: qwen3-8b
+  namespace: qwen3-8b
+  annotations:
+    opendatahub.io/hardware-profile-name: nvidia-l4-small
+    opendatahub.io/hardware-profile-namespace: redhat-ods-applications
+    security.opendatahub.io/enable-auth: "true"
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+spec:
+  replicas: 1
+  model:
+    uri: hf://Qwen/Qwen3-8B
+    name: Qwen/Qwen3-8B
+  router:
+    scheduler:
+      template:
+        containers:
+          - name: main
+            env:
+              - name: TOKENIZER_CACHE_DIR
+                value: /tmp/tokenizer-cache
+              - name: HF_HOME
+                value: /tmp/tokenizer-cache
+            args:
+              - --pool-group
+              - inference.networking.x-k8s.io
+              - --pool-name
+              - '{{ ChildName .ObjectMeta.Name `-inference-pool` }}'
+              - --pool-namespace
+              - '{{ .ObjectMeta.Namespace }}'
+              - --config-text
+              - |
+                apiVersion: inference.networking.x-k8s.io/v1alpha1
+                kind: EndpointPickerConfig
+                plugins:
+                - type: queue-scorer
+                - type: kv-cache-utilization-scorer
+                - type: prefix-cache-scorer
+                schedulingProfiles:
+                - name: default
+                  plugins:
+                  - pluginRef: queue-scorer
+                    weight: 2
+                  - pluginRef: kv-cache-utilization-scorer
+                    weight: 2
+                  - pluginRef: prefix-cache-scorer
+                    weight: 3
+            volumeMounts:
+              - name: tokenizer-cache
+                mountPath: /tmp/tokenizer-cache
+        volumes:
+          - name: tokenizer-cache
+            emptyDir: {}
+    route: {}
+    gateway:
+      refs:
+        - name: maas-default-gateway
+          namespace: openshift-ingress
+  template:
+    tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+    containers:
+      - name: main
+        image: vllm/vllm-openai:v0.8.5
+        env:
+          - name: VLLM_USE_V1
+            value: "0"
+          - name: HF_HOME
+            value: "/tmp/hf_home"
+          - name: VLLM_ADDITIONAL_ARGS
+            value: "--dtype=half --max-model-len=4096 --gpu-memory-utilization=0.85 --enforce-eager --enable-reasoning --reasoning-parser deepseek_r1"
+        resources:
+          limits:
+            cpu: '2'
+            memory: 24Gi
+            nvidia.com/gpu: "1"
+          requests:
+            cpu: '1'
+            memory: 16Gi
+            nvidia.com/gpu: "1"

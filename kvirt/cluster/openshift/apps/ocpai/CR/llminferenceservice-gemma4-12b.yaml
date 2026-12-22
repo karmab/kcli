@@ -1,0 +1,100 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gemma4-12b
+---
+apiVersion: serving.kserve.io/v1alpha1
+kind: LLMInferenceService
+metadata:
+  name: gemma4-12b
+  namespace: gemma4-12b
+  annotations:
+    opendatahub.io/hardware-profile-name: nvidia-l4-medium
+    opendatahub.io/hardware-profile-namespace: redhat-ods-applications
+    security.opendatahub.io/enable-auth: "true"
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+spec:
+  replicas: 2
+
+  model:
+    uri: hf://google/gemma-4-12B-it
+    name: google/gemma-4-12B-it
+
+  router:
+    scheduler:
+      template:
+        containers:
+          - name: main
+            env:
+              - name: TOKENIZER_CACHE_DIR
+                value: /tmp/tokenizer-cache
+              - name: HF_HOME
+                value: /tmp/tokenizer-cache
+            args:
+              - --pool-group
+              - inference.networking.x-k8s.io
+              - --pool-name
+              - '{{ ChildName .ObjectMeta.Name `-inference-pool` }}'
+              - --pool-namespace
+              - '{{ .ObjectMeta.Namespace }}'
+              - --config-text
+              - |
+                apiVersion: inference.networking.x-k8s.io/v1alpha1
+                kind: EndpointPickerConfig
+                plugins:
+                - type: queue-scorer
+                - type: kv-cache-utilization-scorer
+                - type: prefix-cache-scorer
+                schedulingProfiles:
+                - name: default
+                  plugins:
+                  - pluginRef: queue-scorer
+                    weight: 2
+                  - pluginRef: kv-cache-utilization-scorer
+                    weight: 2
+                  - pluginRef: prefix-cache-scorer
+                    weight: 3
+            volumeMounts:
+              - name: tokenizer-cache
+                mountPath: /tmp/tokenizer-cache
+        volumes:
+          - name: tokenizer-cache
+            emptyDir: {}
+    route: {}
+    gateway:
+      refs:
+        - name: maas-default-gateway
+          namespace: openshift-ingress
+
+  template:
+    tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+    containers:
+      - name: main
+        image: vllm/vllm-openai:gemma4-unified
+        env:
+          - name: VLLM_USE_V1
+            value: "0"
+          - name: HF_HOME
+            value: "/tmp/hf_home"
+          - name: HOME
+            value: "/tmp"
+          - name: USER
+            value: "vllm"
+          - name: TORCHINDUCTOR_CACHE_DIR
+            value: "/tmp/torch_cache"
+          - name: VLLM_ADDITIONAL_ARGS
+            value: "--dtype=half --max-model-len=4096 --gpu-memory-utilization=0.90 --enforce-eager --tensor-parallel-size=2"
+        resources:
+          limits:
+            cpu: '4'
+            memory: 32Gi
+            nvidia.com/gpu: "2"
+          requests:
+            cpu: '2'
+            memory: 24Gi
+            nvidia.com/gpu: "2"

@@ -1,0 +1,52 @@
+# Observability stack for RHOAI MaaS (Technology Preview in 3.4)
+#
+# Prerequisites (operators must be installed first):
+# - Cluster Observability Operator (openshift-cluster-observability-operator)
+# - Tempo Operator (openshift-tempo-operator)
+# - Red Hat build of OpenTelemetry (openshift-opentelemetry-operator)
+#
+# After applying operators, patch DSCI:
+#   oc patch dsci default-dsci --type=merge -p '{
+#     "spec": {
+#       "monitoring": {
+#         "namespace": "redhat-ods-monitoring",
+#         "metrics": {
+#           "replicas": 1,
+#           "storage": { "size": "5Gi", "retention": "90d" }
+#         },
+#         "traces": {
+#           "sampleRatio": "0.1",
+#           "storage": { "backend": "pv", "retention": "2160h" }
+#         }
+#       }
+#     }
+#   }'
+#
+# Then create the prometheus-web-tls-ca secret:
+#   oc get configmap openshift-service-ca.crt -n redhat-ods-monitoring \
+#     -o jsonpath='{.data.service-ca\.crt}' > /tmp/service-ca.crt
+#   oc create secret generic prometheus-web-tls-ca \
+#     -n redhat-ods-monitoring --from-file=service-ca.crt=/tmp/service-ca.crt
+#
+# Then apply the resources below.
+#
+# Also requires:
+# - kuadrant CR with spec.observability.enable: true (see CR/kuadrant.yaml)
+# - OdhDashboardConfig with observabilityDashboard: true (see CR/odh-dashboard-config.yaml)
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: Tenant
+metadata:
+  name: default-tenant
+  namespace: models-as-a-service
+spec:
+  gatewayRef:
+    name: maas-default-gateway
+    namespace: openshift-ingress
+  telemetry:
+    enabled: true
+    metrics:
+      captureOrganization: true
+      captureUser: true
+      captureGroup: true
+      captureModelUsage: true

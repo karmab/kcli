@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gen-ai-aa-mcp-servers
+  namespace: redhat-ods-applications
+data:
+  Echo: |
+    {
+      "url": "http://11.0.1.62:8000/mcp",
+      "description": "Echo MCP server that returns text"
+    }

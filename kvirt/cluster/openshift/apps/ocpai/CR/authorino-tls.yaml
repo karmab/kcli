@@ -1,0 +1,42 @@
+# Authorino TLS setup
+#
+# Run before applying this file:
+#   oc annotate svc authorino-authorino-authorization -n kuadrant-system \
+#     service.beta.openshift.io/serving-cert-secret-name=authorino-server-cert
+---
+apiVersion: operator.authorino.kuadrant.io/v1beta1
+kind: Authorino
+metadata:
+  name: authorino
+  namespace: kuadrant-system
+spec:
+  replicas: 1
+  clusterWide: true
+  listener:
+    tls:
+      enabled: true
+      certSecretRef:
+        name: authorino-server-cert
+  oidcServer:
+    tls:
+      enabled: false
+---
+# Patch Authorino deployment to trust the OpenShift service-CA
+# (needed for validating certs on internal services like maas-api)
+#
+# Apply after the Authorino deployment exists:
+#   oc patch deploy authorino -n kuadrant-system --type merge -p '{
+#     "spec": {
+#       "template": {
+#         "spec": {
+#           "containers": [{
+#             "name": "authorino",
+#             "env": [
+#               {"name": "SSL_CERT_FILE", "value": "/etc/ssl/certs/openshift-service-ca/service-ca-bundle.crt"},
+#               {"name": "REQUESTS_CA_BUNDLE", "value": "/etc/ssl/certs/openshift-service-ca/service-ca-bundle.crt"}
+#             ]
+#           }]
+#         }
+#       }
+#     }
+#   }'

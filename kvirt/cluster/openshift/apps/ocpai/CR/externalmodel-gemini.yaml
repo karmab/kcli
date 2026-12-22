@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gemini
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gemini-api-key
+  namespace: gemini
+type: Opaque
+stringData:
+  api-key: CHANGEME
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: ExternalModel
+metadata:
+  name: gemini-2-5-flash
+  namespace: gemini
+spec:
+  provider: gemini
+  endpoint: generativelanguage.googleapis.com
+  targetModel: gemini-2.5-flash
+  credentialRef:
+    name: gemini-api-key
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: gemini-2-5-flash
+  namespace: gemini
+spec:
+  modelRef:
+    kind: ExternalModel
+    name: gemini-2-5-flash
