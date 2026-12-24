@@ -493,7 +493,8 @@ def process_files(files=[], overrides={}, remediate=False):
         if binary:
             data += "  content: !!binary | \n     %s\n" % str(content, "utf-8")
         else:
-            data += "  content: | \n"
+            # The 3 stops yaml from guessing the indentation, which fails if the first line starts with a space
+            data += "  content: |3\n"
             if isinstance(content, str):
                 content = content.split('\n')
             for line in content:
