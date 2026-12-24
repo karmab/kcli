@@ -64,7 +64,7 @@ API_IP={{ api_ip }}
 {% elif config_type in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] and cloud_lb|default(False) %}
 API_IP={{ "api.%s.%s" % (cluster, domain) }}
 {% elif sslip|default(False) and api_ip != None %}
-API_IP={{ "api.%s.sslip.io" % api_ip.replace('.', '-').replace(':', '-') }}
+API_IP={{ "api.%s.sslip.io" % api_ip.replace('.', '-') }}
 {% elif api_ip != None %}
 API_IP={{ api_ip }}
 {% else %}

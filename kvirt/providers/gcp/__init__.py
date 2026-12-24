@@ -375,13 +375,18 @@ class Kgcp(object):
             kube = metadata['kube']
             firewalls = conn.firewalls().list(project=project).execute()
             firewalls = firewalls['items'] if 'items' in firewalls else []
-            if not firewalls or not [r for r in firewalls if r['name'] == kube]:
+            names = {rule['name'] for rule in firewalls}
+            kube_network = f"global/networks/{first_net if first_net in networks else subnets[first_net]['network']}"
+            if kubetype == 'k0s' and f'{kube}-nodes' not in names:
+                node_rule = {"name": f"{kube}-nodes", "network": kube_network, "direction": "INGRESS",
+                             "sourceTags": [kube], "targetTags": [kube], "allowed": [{"IPProtocol": "all"}]}
+                operation = conn.firewalls().insert(project=project, body=node_rule).execute()
+                self._wait_for_operation(operation)
+            if kube not in names:
                 pprint(f"Creating firewall {kube}")
-                network = f"global/networks/{first_net if first_net in networks else subnets[first_net]['network']}"
-                tcp_ports = [22, 443, 2379, 2380]
-                if kubetype == 'k0s':
-                    tcp_ports.extend([6443, 8132, 8133, 9443])
-                firewall_body = {"name": kube, "network": network, "direction": "INGRESS", "targetTags": [kube],
+                tcp_ports = [22, 6443] if kubetype == 'k0s' else [22, 443, 2379, 2380]
+                firewall_body = {"name": kube, "network": kube_network, "direction": "INGRESS",
+                                 "targetTags": [kube],
                                  "allowed": [{"IPProtocol": "tcp", "ports": tcp_ports}]}
                 if kubetype == 'openshift':
                     extra_tcp_ports = [80, 8080, 443, 5443, 8443, 22624, 4789, 6080, 6081, '30000-32767',
@@ -1900,6 +1905,12 @@ class Kgcp(object):
         operation = self.conn.firewalls().insert(project=self.project, body=firewall_body).execute()
         self._wait_for_operation(operation)
         return {'result': 'success'}
+
+    def delete_k0s_node_rule(self, cluster):
+        name = f'{cluster}-nodes'
+        rule = self.conn.firewalls().get(project=self.project, firewall=name).execute()
+        if rule.get('sourceTags') == rule.get('targetTags') == [cluster]:
+            self.delete_security_group(name)
 
     def delete_security_group(self, name):
         operation = self.conn.firewalls().delete(project=self.project, firewall=name).execute()

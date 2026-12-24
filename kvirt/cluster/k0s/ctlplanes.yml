@@ -24,7 +24,7 @@
  nets: {{ [primary_network] + extra_networks }}
  disks: {{ [disk_size] + extra_disks }}
  files:
-{% if config_type not in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] and api_ip != None %}
+{% if config_type not in ['aws', 'azure', 'gcp', 'ibm', 'hcloud'] and api_ip != None and not api_service|default(False) %}
  - keepalived.conf
  - keepalived.sh
 {% endif %}

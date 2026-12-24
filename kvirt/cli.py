@@ -2052,7 +2052,7 @@ def update_kube(args):
         plan = cluster
     config = Kconfig(client=args.client, debug=args.debug, region=args.region, zone=args.zone, namespace=args.namespace,
                      resource_group=args.resource_group)
-    config.update_kube(plan, _type, overrides=data)
+    config.update_kube(cluster if _type == 'k0s' else plan, _type, overrides=data)
 
 
 def create_vmnic(args):

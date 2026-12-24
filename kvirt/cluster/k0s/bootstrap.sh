@@ -38,10 +38,10 @@ echo "${NODE_IP} {{ api_ip }}" >> /etc/hosts
 API_IP={{ "api.%s.%s" % (cluster, domain) }}
 echo "${NODE_IP} api.{{ cluster }}.{{ domain }}" >> /etc/hosts
 {% else %}
-API_IP=$(curl -s ifconfig.me || echo "${NODE_IP}")
+API_IP=$(curl -4fsS --max-time 10 https://ifconfig.me/ip || echo "${NODE_IP}")
 {% endif %}
 {% elif sslip|default(False) and api_ip != None %}
-API_IP={{ "api.%s.sslip.io" % api_ip.replace('.', '-').replace(':', '-') }}
+API_IP={{ "api.%s.sslip.io" % api_ip.replace('.', '-') }}
 {% elif api_ip != None %}
 API_IP={{ api_ip }}
 {% else %}
@@ -140,7 +140,8 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-test -s /root/controller-token && test -s /root/worker-token
+test -s /root/controller-token
+test -s /root/worker-token
 chmod 600 /root/controller-token /root/worker-token
 
 {% if sdn is not none and sdn|lower == 'cilium' %}

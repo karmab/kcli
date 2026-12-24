@@ -3,7 +3,6 @@ import json
 from kvirt.common import success, pprint, warning, info2, container_mode, wait_cloud_dns, update_etc_hosts, fix_typos
 from kvirt.common import get_kubectl, get_ssh_pub_key, _ssh_credentials, ssh, deploy_cloud_storage, wait_for_nodes
 from kvirt.common import get_new_vip
-from kvirt.defaults import UBUNTUS
 import os
 from random import choice
 import re
@@ -48,6 +47,25 @@ def _set_cloud_lb(config, cluster, data):
     return ctlplanes == 1 or (data['cloud_lb'] and lb is not None)
 
 
+def _prepare_update(config, cluster, data, clusterdir):
+    _normalize_version(data)
+    if data.get('ctlplanes', 1) < 1 or data.get('workers', 0) < 0:
+        return {'result': 'failure', 'reason': 'Invalid number of ctlplanes or workers'}
+    if not _set_cloud_lb(config, cluster, data):
+        msg = "Scaling ctlplanes on cloud providers requires a cluster created with cloud_lb"
+        return {'result': 'failure', 'reason': msg}
+    reuse = config.type not in cloud_providers or not data['cloud_lb']
+    for role in ['ctlplanes', 'workers']:
+        if data.get(role, 0) <= (1 if role == 'ctlplanes' else 0):
+            continue
+        if not _ensure_join_token(config, cluster, role, clusterdir,
+                                  ctlplanes=data.get('ctlplanes', 1),
+                                  token_expiry=data.get('token_expiry', '0s'),
+                                  reuse=reuse):
+            return {'result': 'failure', 'reason': f"Could not obtain k0s join token for {role}"}
+    return {'result': 'success'}
+
+
 def _ensure_join_token(config, cluster, role, clusterdir, ctlplanes=1, token_expiry='0s', reuse=True):
     token_expiry = str(token_expiry or '0s')
     token_role = 'controller' if role == 'ctlplanes' else 'worker'
@@ -71,6 +89,8 @@ def _ensure_join_token(config, cluster, role, clusterdir, ctlplanes=1, token_exp
             fallbacks.append(candidate)
     for source_vm in candidates + fallbacks:
         first_ip, first_vmport = _ssh_credentials(config.k, source_vm)[1:]
+        if not first_ip:
+            continue
         tokencmd = f"k0s token create --role={token_role} --expiry={token_expiry}"
         tokencmd = ssh(source_vm, ip=first_ip, user='root', tunnel=config.tunnel,
                        tunnelhost=config.tunnelhost, tunnelport=config.tunnelport, tunneluser=config.tunneluser,
@@ -107,7 +127,7 @@ def _wait_for_controllers(config, cluster, ctlplanes):
         counter += 15
 
 
-def scale(config, plandir, cluster, overrides):
+def scale(config, plandir, cluster, overrides, update=False):
     storedparameters = overrides.get('storedparameters', True)
     provider = config.type
     plan = cluster
@@ -116,6 +136,8 @@ def scale(config, plandir, cluster, overrides):
             'no_taints': False, 'token_expiry': '0s', 'api_ip': None, 'client': config.client}
     data['basedir'] = '/workdir' if container_mode() else '.'
     clusterdir = os.path.expanduser(f"~/.kcli/clusters/{cluster}")
+    if update and not os.path.isfile(f"{clusterdir}/kcli_parameters.yml"):
+        return {'result': 'failure', 'reason': f"Missing stored parameters for k0s cluster {cluster}"}
     if not os.path.exists(clusterdir):
         warning(f"Creating {clusterdir} from your input (auth creds will be missing)")
         overrides['cluster'] = cluster
@@ -132,30 +154,21 @@ def scale(config, plandir, cluster, overrides):
             if '=' in domain_out:
                 data['domain'] = domain_out.split('=', 1)[1]
         os.makedirs(f"{clusterdir}/auth", exist_ok=True)
-    if storedparameters and os.path.exists(f"{clusterdir}/kcli_parameters.yml"):
+    if (update or storedparameters) and os.path.exists(f"{clusterdir}/kcli_parameters.yml"):
         with open(f"{clusterdir}/kcli_parameters.yml", 'r') as install:
             installparam = safe_load(install)
             data.update(installparam)
             plan = installparam.get('plan', plan)
     data.update(overrides)
-    _normalize_version(data)
     if 'first_ip' not in data or data['first_ip'] is None:
         first_info = config.k.info(f'{cluster}-ctlplane-0') or config.k.info(f'{cluster}-ctlplane-1') or {}
         data['first_ip'] = first_info.get('private_ip') or first_info.get('ip')
     data['scale'] = True
-    if not _set_cloud_lb(config, cluster, data):
-        msg = "Scaling ctlplanes on cloud providers requires a cluster created with cloud_lb"
-        return {'result': 'failure', 'reason': msg}
-    cloud_lb = data['cloud_lb']
-    if os.path.exists(clusterdir):
-        with open(f"{clusterdir}/kcli_parameters.yml", 'w') as paramfile:
-            safe_dump(data, paramfile)
+    result = _prepare_update(config, cluster, data, clusterdir)
+    if result['result'] != 'success':
+        return result
     client = config.client
-    pprint(f"Scaling on client {client}")
-    image = data.get('image', 'centos9stream')
-    if 'ubuntu' not in data:
-        data['ubuntu'] = 'ubuntu' in image.lower() or 'debian' in image.lower() or \
-            len([u for u in UBUNTUS if u in image]) > 0
+    pprint(f"Updating on client {client}" if update else f"Scaling on client {client}")
     vmrules_all_names = []
     if data.get('vmrules', config.vmrules) and data.get('vmrules_strict', config.vmrules_strict):
         vmrules_all_names = [list(entry.keys())[0] for entry in data.get('vmrules', config.vmrules)]
@@ -163,20 +176,13 @@ def scale(config, plandir, cluster, overrides):
     for role in ['ctlplanes', 'workers']:
         role_overrides = data.copy()
         if role == 'ctlplanes':
-            if role_overrides.get('ctlplanes', 1) <= 1:
+            if not update and role_overrides.get('ctlplanes', 1) <= 1:
                 continue
-            if provider not in cloud_providers and not cloud_lb \
+            if data['ctlplanes'] > 1 and provider not in cloud_providers and not data.get('api_service') \
                and ('virtual_router_id' not in role_overrides or 'auth_pass' not in role_overrides):
                 warning("Scaling up of ctlplanes won't work cleanly without virtual_router_id and auth_pass")
         if role == 'workers' and role_overrides.get('workers', 0) == 0:
             continue
-        # with a cloud loadbalancer, a token targets the ctlplane issuing it, so get it from a running one
-        if not _ensure_join_token(config, cluster, role, clusterdir,
-                                  ctlplanes=data.get('ctlplanes', 1),
-                                  token_expiry=data.get('token_expiry', '0s'),
-                                  reuse=provider not in cloud_providers or not cloud_lb):
-            msg = f"Could not obtain k0s join token for {role}"
-            return {'result': 'failure', 'reason': msg}
         if vmrules_all_names:
             reg = re.compile(f'{cluster}-{role[:-1]}-[0-9]+')
             vmrules_names = [name for name in vmrules_all_names if reg.match(name)]
@@ -185,11 +191,16 @@ def scale(config, plandir, cluster, overrides):
                 role_overrides[role] = len(vmrules_names)
             role_overrides['vmrules_names'] = sorted(vmrules_names)
         threaded = data.get('threaded', False) or data.get(f'{role}_threaded', False)
-        result = config.plan(plan, inputfile=f'{plandir}/{role}.yml', overrides=role_overrides, threaded=threaded)
+        result = config.plan(plan, inputfile=f'{plandir}/{role}.yml', overrides=role_overrides,
+                             threaded=threaded, update=update)
         if result['result'] != 'success':
             return result
         elif result.get('newvms', []):
             pprint(f"{role.capitalize()} nodes will join the cluster in a few minutes")
+    if storedparameters:
+        with NamedTemporaryFile(mode='w', dir=clusterdir, delete=False) as paramfile:
+            safe_dump(data, paramfile)
+        os.replace(paramfile.name, f"{clusterdir}/kcli_parameters.yml")
     return {'result': 'success'}
 
 
@@ -225,6 +236,8 @@ def create(config, plandir, cluster, overrides):
     ctlplanes = data.get('ctlplanes', 1)
     workers = data.get('workers', 0)
     domain = data.get('domain', 'karmalabs.corp')
+    if workers < 0:
+        return {'result': 'failure', 'reason': 'Invalid number of workers'}
     if ctlplanes < 1:
         msg = "Invalid number of ctlplanes"
         return {'result': 'failure', 'reason': msg}
@@ -248,8 +261,10 @@ def create(config, plandir, cluster, overrides):
                 if cidr == 'N/A':
                     msg = "Couldn't gather an api_ip from your specified network"
                     return {'result': 'failure', 'reason': msg}
-                api_index = 2 if ':' in cidr else -3
-                api_ip = str(get_new_vip(config.client, network, ipv6=':' in cidr) or ip_network(cidr)[api_index])
+                if ':' in cidr:
+                    msg = "IPv6 api_ip is not supported for k0s"
+                    return {'result': 'failure', 'reason': msg}
+                api_ip = str(get_new_vip(config.client, network) or ip_network(cidr)[-3])
                 warning(f"Using {api_ip} as api_ip")
                 data['api_ip'] = api_ip
                 data['automatic_api_ip'] = True
@@ -261,6 +276,7 @@ def create(config, plandir, cluster, overrides):
                 if api_ip is None:
                     msg = "Couldn't get a kubevirt api_ip from service"
                     return {'result': 'failure', 'reason': msg}
+                data['api_service'] = True
                 pprint(f"Using api_ip {api_ip}")
                 data['api_ip'] = api_ip
             else:
@@ -269,7 +285,7 @@ def create(config, plandir, cluster, overrides):
         if ':' in str(api_ip):
             msg = "IPv6 api_ip is not supported for k0s"
             return {'result': 'failure', 'reason': msg}
-        if provider not in cloud_providers:
+        if provider not in cloud_providers and not data.get('api_service'):
             if data.get('virtual_router_id') is None:
                 data['virtual_router_id'] = hash(cluster) % 254 + 1
             pprint(f"Using keepalived virtual_router_id {data['virtual_router_id']}")
@@ -277,8 +293,6 @@ def create(config, plandir, cluster, overrides):
                 data['auth_pass'] = ''.join(choice(ascii_letters + digits) for i in range(5))
     data['basedir'] = '/workdir' if container_mode() else '.'
     image = data.get('image', 'centos9stream')
-    data['ubuntu'] = 'ubuntu' in image.lower() or 'debian' in image.lower() or \
-        len([u for u in UBUNTUS if u in image]) > 0
     clusterdir = os.path.expanduser(f"~/.kcli/clusters/{cluster}")
     if os.path.exists(clusterdir):
         msg = f"Remove existing directory {clusterdir} or use --force"
@@ -298,6 +312,8 @@ def create(config, plandir, cluster, overrides):
         with open(f"{clusterdir}/kcli_parameters.yml", 'w') as p:
             installparam = overrides.copy()
             installparam['api_ip'] = api_ip
+            if data.get('api_service'):
+                installparam['api_service'] = True
             if 'virtual_router_id' in data and data['virtual_router_id'] is not None:
                 installparam['virtual_router_id'] = data['virtual_router_id']
             if 'auth_pass' in data and data['auth_pass'] is not None:
@@ -313,7 +329,6 @@ def create(config, plandir, cluster, overrides):
             installparam['ctlplanes'] = ctlplanes
             installparam['workers'] = workers
             installparam['image'] = image
-            installparam['ubuntu'] = data['ubuntu']
             installparam['first_ip'] = first_ip
             installparam['sdn'] = sdn
             installparam['enable_worker'] = data.get('enable_worker', False)

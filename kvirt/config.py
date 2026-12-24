@@ -2782,6 +2782,11 @@ class Kconfig(Kbaseconfig):
                     self.k.delete_security_group(f'{cluster}-nsg' if self.type == 'azure' else cluster)
                 except:
                     pass
+                if self.type == 'gcp' and kubetype == 'k0s':
+                    try:
+                        self.k.delete_k0s_node_rule(cluster)
+                    except Exception as exc:
+                        warning(f"Could not remove k0s node firewall rule for {cluster}: {exc}")
             if self.type == 'azure':
                 try:
                     self.k.delete_identity(f'kcli-{cluster}')
@@ -2916,6 +2921,12 @@ class Kconfig(Kbaseconfig):
         planvms = []
         if plan is None:
             plan = cluster
+        if _type == 'k0s':
+            result = k0s.scale(self, os.path.dirname(k0s.__file__), cluster, overrides, update=True)
+            if result['result'] != 'success':
+                error(result['reason'])
+                sys.exit(1)
+            return
         if _type == 'aks':
             self.scale_kube_aks(cluster, overrides=overrides)
             return
@@ -2928,10 +2939,6 @@ class Kconfig(Kbaseconfig):
         if _type == 'generic':
             roles = ['ctlplanes', 'workers']
             plandir = os.path.dirname(kubeadm.create.__code__.co_filename)
-        elif _type == 'k0s':
-            roles = ['ctlplanes', 'workers']
-            plandir = os.path.dirname(k0s.create.__code__.co_filename)
-            k0s._normalize_version(overrides)
         elif _type == 'k3s':
             plandir = os.path.dirname(k3s.create.__code__.co_filename)
             roles = ['bootstrap', 'workers'] if overrides.get('ctlplanes', 1) == 1 else ['bootstrap', 'ctlplanes',
@@ -2956,24 +2963,8 @@ class Kconfig(Kbaseconfig):
                 data.update(installparam)
                 plan = installparam.get('plan', plan)
             data.update(overrides)
-            if _type == 'k0s':
-                k0s_cluster = data.get('cluster', cluster)
-                if not k0s._set_cloud_lb(self, k0s_cluster, data):
-                    error("Scaling ctlplanes on cloud providers requires a cluster created with cloud_lb")
-                    sys.exit(1)
             with open(f"{clusterdir}/kcli_parameters.yml", 'w') as paramfile:
                 yaml.safe_dump(data, paramfile)
-            if _type == 'k0s':
-                for role in roles:
-                    if data.get(role, 0) <= (1 if role == 'ctlplanes' else 0):
-                        continue
-                    if not k0s._ensure_join_token(self, k0s_cluster, role, clusterdir,
-                                                  ctlplanes=data.get('ctlplanes', 1),
-                                                  token_expiry=data.get('token_expiry', '0s'),
-                                                  reuse=self.type not in k0s.cloud_providers or not data['cloud_lb']):
-                        error(f"Could not obtain k0s join token for {role}")
-                        sys.exit(1)
-                overrides['cloud_lb'] = data['cloud_lb']
         os.chdir(os.path.expanduser("~/.kcli"))
         for role in roles:
             pprint(f"Updating vms with {role} role")

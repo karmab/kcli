@@ -329,15 +329,16 @@ class Kaws(object):
                                              CidrIp="0.0.0.0/0")
                         sg.authorize_ingress(GroupId=kube_sg_id, FromPort=6443, ToPort=6443, IpProtocol='tcp',
                                              CidrIp="0.0.0.0/0")
-                        sg.authorize_ingress(GroupId=kube_sg_id, FromPort=2379, ToPort=2380, IpProtocol='tcp',
-                                             CidrIp="0.0.0.0/0")
-                        sg.authorize_ingress(GroupId=kube_sg_id, FromPort=2380, ToPort=2380, IpProtocol='tcp',
-                                             CidrIp="0.0.0.0/0")
                         if metadata['kubetype'] == 'k0s':
                             # vpc default sg no longer applies, so allow traffic between cluster nodes
                             # (konnectivity 8132, join api 9443, kubelet, cni)
                             self_rule = {'IpProtocol': '-1', 'UserIdGroupPairs': [{'GroupId': kube_sg_id}]}
                             sg.authorize_ingress(GroupId=kube_sg_id, IpPermissions=[self_rule])
+                        else:
+                            sg.authorize_ingress(GroupId=kube_sg_id, FromPort=2379, ToPort=2380, IpProtocol='tcp',
+                                                 CidrIp="0.0.0.0/0")
+                            sg.authorize_ingress(GroupId=kube_sg_id, FromPort=2380, ToPort=2380, IpProtocol='tcp',
+                                                 CidrIp="0.0.0.0/0")
                     SecurityGroupIds.append(kube_sg_id)
                 networkinterface['Groups'] = SecurityGroupIds
             networkinterfaces.append(networkinterface)
