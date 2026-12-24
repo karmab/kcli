@@ -1219,6 +1219,55 @@ share1.img:
 
 Here the disk is shared between two vms (that typically would be defined within the same plan)
 
+The following optional keys let you tune how the disk is presented to the vms:
+
+| Key | Default | Description |
+|---|---|---|
+| `cache` | `none` | qemu cache mode of the disk |
+| `driver_extra` | | extra attributes to put on the `driver` element, for instance `io='native'` |
+| `logical_block_size` | | logical sector size reported to the guest |
+| `physical_block_size` | | physical sector size reported to the guest |
+
+`logical_block_size` and `physical_block_size` matter when a shared disk is backed by a file on a
+filesystem whose sector size is larger than 512 bytes, which is the case for btrfs (where it
+matches the page size, so typically 4096).
+
+A filesystem can serve an O_DIRECT request smaller than its own sector size through the page cache
+instead of going to disk. qemu probes the alignment of the backing file by issuing small reads, and
+since those succeed it settles on 512 bytes and passes the guest's 512 byte requests straight
+through, so those are served buffered while larger aligned ones are not. A cluster lock manager
+such as sanlock, which renews a lease by writing a 512 byte sector and reading it straight back, is
+exactly that pattern, and on a btrfs backed shared disk it loses its lockspace with a renewal
+error.
+
+Declaring a 4k sector size stops the guest from emitting anything smaller, so every request takes
+the direct path:
+
+```YAML
+share1.img:
+ type: disk
+ size: 5
+ pool: vms
+ thin: false
+ logical_block_size: 4096
+ physical_block_size: 4096
+ vms:
+  - centos1
+  - centos2
+```
+
+Setting `logical_block_size` alone is enough: `physical_block_size` follows it, because qemu
+refuses to start a domain whose logical sector size is larger than its physical one.
+
+On btrfs the backing file also has to be nodatacow, which means `chattr +C` on the pool directory
+before the image is created, since the attribute only takes effect on an empty file. Nodatacow
+disables compression too, and that matters: on a compressed extent every request size is served
+through the page cache, so on a filesystem mounted with compression a 4k sector size on its own
+changes nothing.
+
+Note the guest needs to be able to cope with 4k sectors, and that changing the sector size of a
+disk that already holds data makes its existing content unreadable.
+
 #### dns
 
 ```YAML

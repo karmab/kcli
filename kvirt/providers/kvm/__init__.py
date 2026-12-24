@@ -2429,20 +2429,38 @@ class Kvirt(object):
                 os.remove(ignitionpath)
         return {'result': 'success'}
 
-    def _xmldisk(self, diskpath, diskdev, diskbus='virtio', diskformat='qcow2', shareable=False, bus=None, slot=None):
+    def _xmldisk(self, diskpath, diskdev, diskbus='virtio', diskformat='qcow2', shareable=False, bus=None, slot=None,
+                 cache='none', driver_extra='', logical_block_size=None, physical_block_size=None):
         sharexml = '<shareable/>' if shareable else ''
         addressxml = ''
         if bus is not None and slot is not None:
             addressxml = f"<address type='pci' domain='0x0000' bus='0x0{bus}' slot='0x{slot:02x}' function='0x0'/>"
         dtype = 'block' if diskpath.startswith('/dev') else 'file'
         dsource = 'dev' if diskpath.startswith('/dev') else 'file'
+        dextra = f' {driver_extra}' if driver_extra else ''
+        blockioxml = ''
+        if logical_block_size is not None or physical_block_size is not None:
+            # qemu refuses to start a domain whose logical block size exceeds
+            # its physical one, and defaults either to 512 when it is not
+            # given, so a disk that only sets the logical size would never
+            # boot. Let the physical size follow the logical one instead.
+            if logical_block_size is not None and physical_block_size is None:
+                physical_block_size = logical_block_size
+            blockio = ''
+            if logical_block_size is not None:
+                blockio += f" logical_block_size='{logical_block_size}'"
+            if physical_block_size is not None:
+                blockio += f" physical_block_size='{physical_block_size}'"
+            blockioxml = f"<blockio{blockio}/>"
         diskxml = """<disk type='%s' device='disk'>
-        <driver name='qemu' type='%s' cache='none'/>
+        <driver name='qemu' type='%s' cache='%s'%s/>
         <source %s='%s'/>
         <target bus='%s' dev='%s'/>
         %s
         %s
-        </disk>""" % (dtype, diskformat, dsource, diskpath, diskbus, diskdev, addressxml, sharexml)
+        %s
+        </disk>""" % (dtype, diskformat, cache, dextra, dsource, diskpath, diskbus, diskdev, blockioxml, addressxml,
+                      sharexml)
         return diskxml
 
     def _xmlvolume(self, path, size, pooltype='file', backing=None, diskformat='qcow2', owner=None):
@@ -3162,7 +3180,11 @@ class Kvirt(object):
                 error(msg)
                 return {'result': 'failure', 'reason': msg}
         diskxml = self._xmldisk(diskpath=diskpath, diskdev=diskdev, diskbus=diskbus, diskformat=diskformat,
-                                shareable=shareable, bus=bus, slot=slot)
+                                shareable=shareable, bus=bus, slot=slot,
+                                cache=overrides.get('cache', 'none'),
+                                driver_extra=overrides.get('driver_extra', ''),
+                                logical_block_size=overrides.get('logical_block_size'),
+                                physical_block_size=overrides.get('physical_block_size'))
         if vm.isActive() == 1:
             vm.attachDeviceFlags(diskxml, VIR_DOMAIN_AFFECT_LIVE)
             vm = conn.lookupByName(name)
