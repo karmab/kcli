@@ -15,6 +15,7 @@ description: Guides deployment and management of Kubernetes clusters with kcli. 
 | `microshift` | Lightweight edge OpenShift | `kvirt/cluster/microshift/` |
 | `generic` | Generic Kubernetes (alias: `kubernetes`) | `kvirt/cluster/kubernetes/` |
 | `kubeadm` | Standard Kubernetes via kubeadm | `kvirt/cluster/kubeadm/` |
+| `k0s` | Zero-friction Kubernetes | `kvirt/cluster/k0s/` |
 | `k3s` | Lightweight Kubernetes | `kvirt/cluster/k3s/` |
 | `rke2` | Rancher Kubernetes Engine 2 | `kvirt/cluster/rke2/` |
 | `aks` | Azure Kubernetes Service | `kvirt/cluster/aks/` |
@@ -102,6 +103,23 @@ workers: 2                          # Worker count
 network: default                    # Network name
 api_ip: 192.168.122.250            # API endpoint (for multi-ctlplane)
 image: centos9stream                # Base OS image
+```
+
+## k0s Deployment
+
+```bash
+kcli create kube k0s -P ctlplanes=1 -P workers=2 myk0s
+```
+
+### Key Parameters
+```yaml
+ctlplanes: 1
+workers: 2
+version:                            # Optional k0s version (e.g. v1.32.2+k0s.0)
+sdn: kuberouter                     # kuberouter, calico, cilium, custom, none
+enable_worker: false                # Auto-enabled with --no-taints when workers == 0
+domain: karmalabs.corp
+image: centos9stream
 ```
 
 ## k3s Deployment

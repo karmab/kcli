@@ -235,6 +235,7 @@ parameters:
 ### Supported Types
 - `generic` / `kubeadm` - Standard Kubernetes
 - `openshift` / `okd` - OpenShift
+- `k0s` - Zero-friction K0s
 - `k3s` - Lightweight K3s
 - `rke2` - Rancher RKE2
 - `microshift` - Edge MicroShift
@@ -245,6 +246,9 @@ parameters:
 ```bash
 # Generic Kubernetes
 kcli create kube generic -P ctlplanes=1 -P workers=2 myk8s
+
+# K0s (zero-friction)
+kcli create kube k0s -P ctlplanes=1 -P workers=2 myk0s
 
 # K3s (lightweight)
 kcli create kube k3s -P ctlplanes=1 -P workers=2 myk3s

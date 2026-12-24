@@ -11,6 +11,7 @@ from kvirt.common import error, pprint, warning, container_mode, ssh, scp, NoAli
 from kvirt.common import PlanLoader, get_kubetype, detect_openshift_version, valid_ip
 from kvirt import defaults as kdefaults
 from kvirt.cluster import hypershift
+from kvirt.cluster import k0s
 from kvirt.cluster import k3s
 from kvirt.cluster import kubeadm
 from kvirt.cluster import microshift
@@ -873,6 +874,11 @@ class Kbaseconfig:
     def info_kube_hypershift(self, quiet, web=False):
         plandir = os.path.dirname(hypershift.create.__code__.co_filename)
         inputfile = f'{plandir}/kcli_plan.yml'
+        self.info_plan(inputfile, quiet=quiet, web=web)
+
+    def info_kube_k0s(self, quiet, web=False):
+        plandir = os.path.dirname(k0s.create.__code__.co_filename)
+        inputfile = f'{plandir}/ctlplanes.yml'
         self.info_plan(inputfile, quiet=quiet, web=web)
 
     def info_kube_k3s(self, quiet, web=False):

@@ -16,6 +16,7 @@ from kvirt.common import error, pprint, success, warning, generate_rhcos_iso, pw
 from kvirt.common import ssh, scp, _ssh_credentials, valid_ip, process_files, get_rhcos_url_from_file, get_free_port
 from kvirt.common import detect_openshift_version
 from kvirt.cluster import microshift
+from kvirt.cluster import k0s
 from kvirt.cluster import k3s
 from kvirt.cluster import kubeadm
 from kvirt.cluster import hypershift
@@ -1855,7 +1856,8 @@ class Kconfig(Kbaseconfig):
                 if existing_ctlplanes:
                     pprint(f"Cluster {cluster} found. skipped!")
                     continue
-                kubetypes = ['generic', 'openshift', 'hypershift', 'microshift', 'k3s', 'gke', 'aks', 'eks', 'rke2']
+                kubetypes = ['generic', 'openshift', 'hypershift', 'microshift', 'k0s', 'k3s', 'gke', 'aks', 'eks',
+                             'rke2']
                 if kubetype not in kubetypes:
                     warning(f"Incorrect kubetype {kubetype} specified. skipped!")
                     continue
@@ -2593,6 +2595,8 @@ class Kconfig(Kbaseconfig):
             result = self.create_kube_hypershift(cluster, overrides)
         elif kubetype == 'microshift':
             result = self.create_kube_microshift(cluster, overrides)
+        elif kubetype == 'k0s':
+            result = self.create_kube_k0s(cluster, overrides)
         elif kubetype == 'k3s':
             result = self.create_kube_k3s(cluster, overrides)
         elif kubetype == 'rke2':
@@ -2631,6 +2635,10 @@ class Kconfig(Kbaseconfig):
         plandir = os.path.dirname(microshift.create.__code__.co_filename)
         return microshift.create(self, plandir, cluster, overrides)
 
+    def create_kube_k0s(self, cluster, overrides={}):
+        plandir = os.path.dirname(k0s.create.__code__.co_filename)
+        return k0s.create(self, plandir, cluster, overrides)
+
     def create_kube_k3s(self, cluster, overrides={}):
         plandir = os.path.dirname(k3s.create.__code__.co_filename)
         return k3s.create(self, plandir, cluster, overrides)
@@ -2664,8 +2672,8 @@ class Kconfig(Kbaseconfig):
         cluster = overrides.get('cluster', cluster)
         if cluster is None or cluster == '':
             default_clusters = {'generic': 'mykube', 'hypershift': 'myhypershift', 'openshift': 'myopenshift',
-                                'k3s': 'myk3s', 'microshift': 'mymicroshift', 'rke2': 'myrke2', 'gke': 'mygke',
-                                'eks': 'myeks', 'aks': 'myaks'}
+                                'k0s': 'myk0s', 'k3s': 'myk3s', 'microshift': 'mymicroshift', 'rke2': 'myrke2',
+                                'gke': 'mygke', 'eks': 'myeks', 'aks': 'myaks'}
             cluster = default_clusters[kubetype]
         clusterdata = {}
         clusterdir = os.path.expanduser(f"~/.kcli/clusters/{cluster}")
@@ -2774,6 +2782,11 @@ class Kconfig(Kbaseconfig):
                     self.k.delete_security_group(f'{cluster}-nsg' if self.type == 'azure' else cluster)
                 except:
                     pass
+                if self.type == 'gcp' and kubetype == 'k0s':
+                    try:
+                        self.k.delete_k0s_node_rule(cluster)
+                    except Exception as exc:
+                        warning(f"Could not remove k0s node firewall rule for {cluster}: {exc}")
             if self.type == 'azure':
                 try:
                     self.k.delete_identity(f'kcli-{cluster}')
@@ -2844,6 +2857,8 @@ class Kconfig(Kbaseconfig):
     def scale_kube(self, cluster, kubetype, overrides={}):
         if kubetype == 'generic':
             result = self.scale_kube_generic(cluster, overrides=overrides)
+        elif kubetype == 'k0s':
+            result = self.scale_kube_k0s(cluster, overrides=overrides)
         elif kubetype == 'k3s':
             result = self.scale_kube_k3s(cluster, overrides=overrides)
         elif kubetype == 'openshift':
@@ -2883,6 +2898,10 @@ class Kconfig(Kbaseconfig):
         plandir = os.path.dirname(hypershift.create.__code__.co_filename)
         return hypershift.scale(self, plandir, cluster, overrides)
 
+    def scale_kube_k0s(self, cluster, overrides={}):
+        plandir = os.path.dirname(k0s.create.__code__.co_filename)
+        return k0s.scale(self, plandir, cluster, overrides)
+
     def scale_kube_k3s(self, cluster, overrides={}):
         plandir = os.path.dirname(k3s.create.__code__.co_filename)
         return k3s.scale(self, plandir, cluster, overrides)
@@ -2902,6 +2921,12 @@ class Kconfig(Kbaseconfig):
         planvms = []
         if plan is None:
             plan = cluster
+        if _type == 'k0s':
+            result = k0s.scale(self, os.path.dirname(k0s.__file__), cluster, overrides, update=True)
+            if result['result'] != 'success':
+                error(result['reason'])
+                sys.exit(1)
+            return
         if _type == 'aks':
             self.scale_kube_aks(cluster, overrides=overrides)
             return
