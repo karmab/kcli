@@ -840,7 +840,7 @@ class Kazure(object):
             subnet_data = {'address_prefix': subnet_cidr, 'address_prefixes': [subnet_cidr]}
             subnet_ipv6 = ':' in subnet_cidr
             if not nat and not subnet_ipv6:
-                data['nat_gateway'] = {'id': nat_gateway_id}
+                subnet_data['nat_gateway'] = {'id': nat_gateway_id}
             self.network_client.subnets.begin_create_or_update(self.resource_group, name, f'{name}-subnet1',
                                                                subnet_data)
         return {'result': 'success'}
@@ -1156,7 +1156,32 @@ class Kazure(object):
         return {'result': 'success'}
 
     def update_network(self, name, dhcp=None, nat=None, domain=None, plan=None, overrides={}):
-        return self.create_network(name, overrides=overrides)
+        network_client = self.network_client
+        networks = [n for n in network_client.virtual_networks.list(self.resource_group) if n.name == name]
+        if not networks:
+            return {'result': 'failure', 'reason': f"Network {name} not found"}
+        if dhcp is not None or domain is not None:
+            warning("Updating dhcp or domain of a network is not supported on azure")
+        if nat is not None:
+            gateway_name = f'nat-{name}'
+            gateways = {g.name: g.id for g in network_client.nat_gateways.list(self.resource_group)}
+            if not nat and gateway_name not in gateways:
+                return {'result': 'failure', 'reason': f"Nat gateway {gateway_name} not found"}
+            for subnet in network_client.subnets.list(self.resource_group, name):
+                current = os.path.basename(subnet.nat_gateway.id) if subnet.nat_gateway is not None else None
+                subnet_ipv6 = ':' in (subnet.address_prefixes or [subnet.address_prefix])[0]
+                if not nat and current is None and not subnet_ipv6:
+                    subnet.nat_gateway = {'id': gateways[gateway_name]}
+                elif nat and current == gateway_name:
+                    subnet.nat_gateway = None
+                else:
+                    continue
+                result = network_client.subnets.begin_create_or_update(self.resource_group, name, subnet.name, subnet)
+                result.wait()
+        if plan is not None:
+            tags = {**(networks[0].tags or {}), 'plan': plan}
+            network_client.virtual_networks.update_tags(self.resource_group, name, {'tags': tags})
+        return {'result': 'success'}
 
     def list_security_groups(self, network=None):
         sgs = []
