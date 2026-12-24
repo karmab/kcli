@@ -569,7 +569,7 @@ def process_ignition_files(files=[], overrides={}):
                     continue
             else:
                 try:
-                    content = open(origin, 'r').readlines()
+                    content = open(origin, 'r').read()
                 except UnicodeDecodeError:
                     warning(f"SKipping file {origin} as binary")
                     continue
